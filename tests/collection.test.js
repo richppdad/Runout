@@ -2,7 +2,7 @@ import {sample} from './fixtures.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {albums} from '../src/albums.js'
-import {empty,automatic,place,used,layout,smallRow,insertion,key,load,save,span,fresh,without,matches,locate} from '../src/collection.js'
+import {initial,empty,automatic,place,used,layout,smallRow,insertion,key,load,save,span,fresh,without,matches,locate} from '../src/collection.js'
 import {spring} from '../src/Scene.js'
 function check(rows,n){
   assert.equal(rows.flat().length,n)
@@ -56,7 +56,7 @@ test('overflow spills onto next shelf, invalid manual drop cannot overwrite',()=
 for(const n of [10,100,500,1000])test(n+' items: bounds, restore and address',()=>{
   const rows=sample(n)
   check(rows,n)
-  const state={rows,page:rows.length/3-1}
+  const state={...initial(),rows,page:rows.length/3-1}
   const storage={setItem(k,v){this[k]=v},getItem(k){return this[k]}}
   save(storage,state)
   assert.ok(storage[key].length<160000)

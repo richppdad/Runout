@@ -1,6 +1,6 @@
 // Headless integration check of React events in the saved HTML. WebGL and DOM are mocked.
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm')
-const html=fs.readFileSync(fs.existsSync('Runout-04.html')?'Runout-04.html':'outputs/Runout-04.html','utf8')
+const html=fs.readFileSync('Runout-05.html','utf8')
 class Element{
  constructor(tag,doc,ns='http://www.w3.org/1999/xhtml'){
    this.nodeType=1;this.nodeName=this.tagName=tag.toUpperCase();this.ownerDocument=doc;this.namespaceURI=ns;this.children=[];this.events={};this.style={setProperty(k,v){this[k]=v}};this.attributes={}
@@ -33,6 +33,11 @@ doc.createTextNode=t=>Object.assign(new Element('#text',doc),{nodeType:3,nodeVal
 doc.body=doc.createElement('body');doc.documentElement=doc.createElement('html')
 let root=doc.body.appendChild(doc.createElement('div'));doc.getElementById=()=>root
 const ctx={document:doc,navigator:{userAgent:'Node'},innerWidth:1440,innerHeight:900,HTMLIFrameElement:class{},Element,HTMLElement:Element,console,performance,setInterval,clearInterval,setTimeout,clearTimeout,queueMicrotask,addEventListener(){},removeEventListener(){}}
+let dateOffset=0
+class Clock extends Date{
+ constructor(...args){super(...(args.length?args:[Date.now()+dateOffset]))}
+}
+ctx.Date=Clock
 const events={},store={},queued=[]
 Object.assign(ctx,{
  localStorage:{setItem(k,v){store[k]=v},getItem(k){return store[k]||null}},
@@ -56,11 +61,11 @@ const all=cls=>root.all.filter(n=>n.attributes.class===cls)
 const by=label=>root.all.find(n=>n.attributes['aria-label']===label)
 const click=async e=>{assert.ok(e,'missing button');await fire(e,'click',{button:0,detail:1})}
 const waitFrame=()=>{for(let i=0;i<75&&queued.length;i++)queued.shift()(i*16.7)}
-const snapshot=()=>JSON.parse(store['runout.collection.4'])
+const snapshot=()=>JSON.parse(store['runout.collection.5'])
 async function test(){
  await settle(); waitFrame()
  assert.equal(all('ghost').length,1)
- await click(all('ghost')[0])
+ await click(all('ghost')[0]);await click(by('Показать каталог'))
  assert.equal(all('result').length,20)
  await click(by('Добавить Illmatic'))
  assert.equal(snapshot().rows[0][0].id,'24a2')
@@ -127,12 +132,49 @@ async function test(){
  await click(all('versions')[0].children[2]);await click(all('primary')[0])
  assert.equal(snapshot().rows[2].length,3)
  assert.equal(snapshot().rows.flat().length,6)
+ assert.equal(snapshot().dailyCount,6)
+ const catalog=async()=>{await click(all('add')[0]);await click(by('Показать каталог'))}
+ await catalog()
+ await fire(all('preview')[8],'pointerdown',data)
+ events.pointermove({...data,clientX:450,clientY:680});await settle()
+ events.pointercancel(data);await settle()
+ assert.equal(snapshot().dailyCount,6)
+ for(let n=8;n<12;n++){
+   await catalog()
+   await click(all('result')[n].children[2])
+   assert.equal(snapshot().dailyCount,n-1)
+ }
+ await catalog()
+ await click(all('result')[12].children[2])
+ assert.equal(snapshot().rows.flat().length,10)
+ await move(all('preview')[12],250,700)
+ assert.equal(snapshot().rows.flat().length,10)
+ await catalog()
+ await click(all('text')[12])
+ await click(all('primary')[0])
+ assert.equal(snapshot().rows.flat().length,10)
+ await click(all('actions')[0].children[0])
+ await fire(all('zone manual')[0],'click',{detail:0,button:0})
+ assert.equal(snapshot().rows.flat().length,10)
+ await fire(all('hit')[0],'click',{detail:0,button:0})
+ await fire(all('stars')[0],'keydown',{key:'Home'})
+ await fire(all('stars')[0],'keydown',{key:'ArrowRight'})
+ assert.equal(snapshot().rows[0][0].rating,1.5)
+ await click(by('Закрыть'))
  const before=snapshot()
  root=doc.body.appendChild(doc.createElement('div'))
  vm.runInNewContext(scripts.at(-1)[1],ctx)
  await settle();waitFrame()
- assert.equal(all('hit').length,6)
+ assert.equal(all('hit').length,10)
  assert.deepEqual(snapshot(),before)
+ dateOffset=86400000
+ events.focus();await settle()
+ assert.equal(snapshot().dailyCount,0)
+ await catalog()
+ await click(all('result')[12].children[2])
+ assert.equal(snapshot().dailyCount,1)
+ assert.equal(snapshot().rows.flat().length,11)
+ assert.equal(snapshot().rows[0][0].rating,1.5)
  console.log('React actions and remount OK')
  process.exit(0)
 }

@@ -4,4 +4,9 @@ import '@fontsource/lora/400.css'
 import '@fontsource/pt-sans/400.css'
 import './room.css'
 import {Room} from './Room.js'
-createRoot(document.getElementById('root')).render(React.createElement(Room))
+// Defer access so even a denied localStorage getter is handled by load().
+const storage={
+  getItem:key=>window.localStorage.getItem(key),
+  setItem:(key,value)=>window.localStorage.setItem(key,value)
+}
+createRoot(document.getElementById('root')).render(React.createElement(Room,{storage}))

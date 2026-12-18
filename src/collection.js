@@ -1,13 +1,14 @@
 import {albums} from './albums.js'
 
 export const catalog = new Map(albums.map(a=>[a.id,a]))
-export const cover = a => './covers/'+a.id+'.jpg'
-export const material = file => './materials/'+file+'.webp'
+const resource=path=>typeof __RUNOUT_ASSETS__==='undefined'?'./'+path:__RUNOUT_ASSETS__[path]
+export const cover = a => resource('covers/'+a.id+'.jpg')
+export const material = file => resource('materials/'+file+'.webp')
 export const sizes = {LP:[315,315,3],CD:[142,125,10.4],'Кассета':[100.4,63.1,12]}
 export const formats = Object.keys(sizes)
 export const width=1960, span=1912, pitch=405, headroom=377, smallY=-588
 export const empty=()=>[[],[],[]]
-export const key='runout.collection.4'
+export const key='runout.collection.5'
 export const smallRow=r=>r%3===2
 export const pageOf=r=>Math.floor(r/3)
 export const footprint = i => i.face?sizes[i.format][0]+22:sizes[i.format][2]+.115
@@ -89,35 +90,141 @@ export function insertion(rows,item,r,x){
   const anchor=near||!item.face?undefined:Math.min(x,(next?.x??Infinity)-(next?.step??0)/2-footprint(item)/2)
   return place(rows,{...item,anchor},r,i)
 }
-export function load(store){
-  const raw=store.getItem(key),old=raw?null:store.getItem('runout.collection.3')
-  const data=JSON.parse(raw||old||store.getItem('runout.collection.2')||'null')
-  if(!data)return {rows:empty(),page:0}
-  let {rows,page}=data
-  const ids=new Set(),uids=new Set()
-  const stride=raw||old?3:2
-  if(!Array.isArray(rows)||!rows.length||rows.length%stride)throw Error('Invalid shelf data')
-  const next=Array.from({length:rows.length/stride},empty).flat()
+export function fresh(a,format=a.format){
+  return {uid:globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2),id:a.id,format,face:format!=='LP'}
+}
+
+export const dailyLimit=10
+export const noteLimit=10
+export const words=s=>s.match(/\S+/gu)?.length||0
+const validRating=v=>v==null||Number.isFinite(v)&&v>=1&&v<=5&&Number.isInteger(v*2)
+const validNote=v=>v===undefined||typeof v==='string'&&words(v)<=noteLimit
+export const localDay=(date=new Date())=>[date.getFullYear(),date.getMonth()+1,date.getDate()].map(n=>String(n).padStart(2,'0')).join('-')
+export const initial=(day=localDay())=>({rows:empty(),page:0,dailyCount:0,limitDate:day})
+const roll=(s,day)=>s.limitDate===day?s:{...s,limitDate:day,dailyCount:0}
+const reason=(day,blocked)=>({...initial(day),blocked})
+
+export function load(store,day=localDay()){
+  let raw,version
+  try{
+    for(version of [5,4,3,2]){
+      raw=store.getItem('runout.collection.'+version)
+      if(raw!=null)break
+    }
+  }catch{return reason(day,'unavailable')}
+  if(raw==null)return initial(day)
+  let data
+  try{data=JSON.parse(raw)}catch{return reason(day,'json')}
+  if(!Array.isArray(data?.rows))return reason(day,'invalid')
+  const {rows,page,dailyCount=0,limitDate=day}=data
+  const ids=new Set(),uids=new Set(),stride=version===2?2:3
+  const next=Array.from({length:Math.max(1,Math.ceil(rows.length/stride))},empty).flat()
   const overflow=[]
+  let damaged=!rows.length||rows.length%stride!==0||!Number.isInteger(page)||page<0||page>=next.length/3
+  const validDay=typeof limitDate==='string'&&/^\d{4}-\d\d-\d\d$/.test(limitDate)&&
+    Number.isFinite(Date.parse(limitDate))&&new Date(limitDate).toISOString().slice(0,10)===limitDate
+  const validCount=Number.isInteger(dailyCount)&&dailyCount>=0&&dailyCount<=dailyLimit
+  if(!validDay||!validCount||('limitDate' in data)!==('dailyCount' in data))damaged=true
   rows.forEach((row,r)=>{
+    if(!Array.isArray(row)){damaged=true;return}
     for(const i of row){
-      if(!i||typeof i.uid!=='string'||!catalog.has(i.id)||!formats.includes(i.format)||typeof i.face!=='boolean'||(i.anchor!=null&&!Number.isFinite(i.anchor)))throw Error('Invalid item')
-      if(ids.has(i.id)||uids.has(i.uid))continue
+      if(!i||typeof i.uid!=='string'||!i.uid||!catalog.has(i.id)||!formats.includes(i.format)){
+        damaged=true;continue
+      }
+      if(ids.has(i.id)||uids.has(i.uid)){if(version>=4)damaged=true;continue}
       ids.add(i.id);uids.add(i.uid)
-      const target=Math.floor(r/stride)*3+(i.format==='LP'?r%stride:2)
-      const item=raw?i:{uid:i.uid,id:i.id,format:i.format,face:i.format!=='LP'||!!old&&i.face,...(i.face&&i.format==='LP'&&old?{anchor:i.anchor}:{})}
-      if(smallRow(target)!==(item.format!=='LP')||smallRow(target)&&!item.face)throw Error('Invalid location')
+      const lp=i.format==='LP'
+      const target=Math.floor(r/stride)*3+(lp?Math.min(1,r%stride):2)
+      if(typeof i.face!=='boolean'||version>=4&&(target!==r||!lp&&!i.face))damaged=true
+      const item={uid:i.uid,id:i.id,format:i.format,face:!lp||version!==2&&i.face===true}
+      if(i.anchor!=null){
+        if(!Number.isFinite(i.anchor))damaged=true
+        else if(version>=4||version===3&&lp&&item.face)item.anchor=i.anchor
+      }
+      if(!validRating(i.rating))damaged=true
+      else if(i.rating!==undefined)item.rating=i.rating
+      if(!validNote(i.note))damaged=true
+      else if(i.note!==undefined)item.note=i.note
       if(used(next[target])+footprint(item)>span+.0001)overflow.push(item)
       else next[target].push(item)
     }
   })
-  for(const item of overflow){
-    const plan=automatic(next,item)
-    next.splice(0,next.length,...plan.rows)
-  }
-  return {rows:next,page:clamp(Number.isInteger(page)?page:0,0,pageCount(next)-1)}
+  let restored=next
+  for(const item of overflow)restored=automatic(restored,item).rows
+  const result={rows:restored,page:clamp(Number.isInteger(page)?page:0,0,pageCount(restored)-1),
+    dailyCount:validCount&&(!validDay||limitDate===day)?dailyCount:0,limitDate:day}
+  if(damaged)result.blocked='invalid'
+  return result
 }
-export function save(store,state){store.setItem(key,JSON.stringify(state))}
-export function fresh(a,format=a.format){
-  return {uid:globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2),id:a.id,format,face:format!=='LP'}
+export function save(store,state){
+  if(state.blocked)return false
+  const {rows,page,limitDate,dailyCount}=state
+  store.setItem(key,JSON.stringify({rows,page,limitDate,dailyCount}))
+  return true
+}
+
+// A gesture carries intent, never a previously computed collection snapshot.
+export function change(state,action,day=localDay()){
+  const s=roll(state,day),{rows,page}=s
+  const {type,item,r,x}=action
+  const fail=error=>({state:s,error})
+  if(type==='day')return {state:s}
+  if(type==='page')return {state:{...s,page:clamp(action.page,0,pageCount(rows)-1)}}
+  if(type==='expand')return {state:{...s,rows:[...rows,...empty()],page:pageCount(rows)}}
+  if(type==='undo'){
+    const u=action.token
+    if(!u||u.after!==rows)return fail('stale')
+    return {state:{...s,rows:u.before,page:Math.min(page,pageCount(u.before)-1)}}
+  }
+  const found=locate(rows,item.uid)
+  const adding=type==='add'
+  if(adding){
+    if(found||rows.some(row=>row.some(i=>i.id===item.id)))return fail('duplicate')
+    if(s.dailyCount>=dailyLimit)return fail('limit')
+  }else if(!found||found.item.id!==item.id)return fail('stale')
+  if(type==='edit'){
+    const updated={...found.item}
+    if('rating' in action)updated.rating=action.rating
+    if('note' in action)updated.note=action.note
+    if(!validRating(updated.rating)||!validNote(updated.note))return fail('metadata')
+    const next=rows.slice()
+    next[found.r]=rows[found.r].slice()
+    next[found.r][found.at]=updated
+    return {state:{...s,rows:next}}
+  }
+  const candidate=adding?item:{...found.item,format:item.format,face:item.face,
+    anchor:item.format===found.item.format?found.item.anchor:undefined}
+  if(!validRating(candidate.rating)||!validNote(candidate.note))return fail('metadata')
+  let plan
+  if(type==='remove')plan={rows:without(rows,item.uid),r:found.r}
+  else if(type==='turn')plan=place(rows,candidate,found.r,found.at)
+  else if(adding&&r===undefined)plan=automatic(rows,candidate,page)
+  else if(type==='move'||adding){
+    if(!Number.isInteger(r)||!rows[r])return fail('space')
+    plan=x===undefined?place(rows,candidate,r):Number.isFinite(x)&&insertion(rows,candidate,r,x)
+  }else if(type==='format')plan=automatic(rows,candidate,pageOf(found.r))
+  else return fail('stale')
+  if(!plan)return fail('space')
+  return {state:{...s,rows:plan.rows,page:pageOf(plan.r),dailyCount:s.dailyCount+Number(adding)},
+    undo:{before:rows,after:plan.rows},r:plan.r,arrival:plan.item?.uid}
+}
+
+// Synchronous receipt for pointer and keyboard handlers, including batched React events.
+// React observes this one immutable snapshot via useSyncExternalStore.
+export function createCollection(snapshot){
+  const listeners=new Set()
+  return {
+    get:()=>snapshot,
+    subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn)},
+    apply(action,day){
+      const result=change(snapshot,action,day)
+      if(result.state!==snapshot){
+        if(result.state.rows!==snapshot.rows&&action.type!=='edit')
+          result.state.geometry=(snapshot.geometry||0)+1
+        snapshot=result.state
+        for(const listener of listeners)listener()
+      }
+      return result
+    }
+  }
 }

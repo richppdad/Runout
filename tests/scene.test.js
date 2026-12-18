@@ -128,3 +128,20 @@ test('compact spine detail stays local on hover without wire supports',()=>{
  assert.ok(nodes.every(n=>!n.end&&!n.support))
  v.models.dispose()
 })
+test('reduced motion seats a sleeve and its neighbours in a single frame',()=>{
+  const v=Object.assign(Object.create(RoomView.prototype),{models:kit(),scene:new THREE.Scene(),items:new Map(),wake(){},time:0,camera:camera(),renderer:{clear(){},render(){}}})
+  const rows=sample(10),item=rows[0][1]
+  v.populate(rows.map(row=>row.filter(i=>i.uid!==item.uid)),0,null,null)
+  v.reduce=true
+  v.populate(rows,0,null,item.uid)
+  v.highlight(item.uid)
+  v.wake=()=>assert.fail('Unexpected additional animation frame')
+  v.draw(16)
+  for(const [id,n] of v.items){
+    assert.equal(n.arrival,1)
+    assert.equal(n.glide,1)
+    assert.equal(n.x,n.dest.x)
+    assert.equal(n.body.position.z,n.dest.z+(id===item.uid?34:0))
+  }
+  v.models.dispose()
+})

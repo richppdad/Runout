@@ -229,8 +229,8 @@ export class Workshop {
       if(detail){
         for(const y of [-27,27]){
           this.wheel(g,this.paint(0xa9a18d,.78),46*s,y,5.03,1.5,.5,16)
-          this.box(g,black,46*s,y,5.34,2,.39,.08)
-          this.box(g,black,46*s,y,5.34,.39,2,.08)
+          this.box(g,black,46*s,y,5.34,1.8,.26,.08)
+          this.box(g,black,46*s,y,5.34,.26,1.8,.08)
         }
         this.ring(g,resin,21.25*s,1.3,5.62,8,.935)
       }
