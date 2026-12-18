@@ -1,0 +1,139 @@
+// Headless integration check of React events in the saved HTML. WebGL and DOM are mocked.
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm')
+const html=fs.readFileSync(fs.existsSync('Runout-04.html')?'Runout-04.html':'outputs/Runout-04.html','utf8')
+class Element{
+ constructor(tag,doc,ns='http://www.w3.org/1999/xhtml'){
+   this.nodeType=1;this.nodeName=this.tagName=tag.toUpperCase();this.ownerDocument=doc;this.namespaceURI=ns;this.children=[];this.events={};this.style={setProperty(k,v){this[k]=v}};this.attributes={}
+ }
+ get options(){return this.children}
+ get clientWidth(){return 2060}
+ get scrollWidth(){return 2060}
+ matches(){return false}
+ focus(){doc.activeElement=this}
+ getContext(){return {fillText(){}}}
+ get firstChild(){return this.children[0]||null}
+ get lastChild(){return this.children.at(-1)||null}
+ appendChild(n){n.parentNode=this;this.children.push(n);return n}
+ removeChild(n){this.children.splice(this.children.indexOf(n),1)}
+ insertBefore(n,b){n.parentNode=this;this.children.splice(this.children.indexOf(b),0,n)}
+ setAttribute(k,v){this.attributes[k]=v}
+ setAttributeNS(ns,k,v){this.setAttribute(k,v)}
+ removeAttribute(k){delete this.attributes[k]}
+ addEventListener(k,fn){(this.events[k]??=[]).push(fn)}
+ removeEventListener(){}
+ showModal(){this.open=true}
+ close(){this.open=false}
+ getBoundingClientRect(){return {x:0,y:0,left:0,right:2060,top:0,width:2060,height:1120,bottom:1120}}
+ get all(){return [this,...this.children.flatMap(n=>n.all)]}
+}
+const doc=new Element('document');doc.nodeType=9
+doc.createElement=t=>new Element(t,doc)
+doc.createElementNS=(ns,t)=>new Element(t,doc,ns)
+doc.createTextNode=t=>Object.assign(new Element('#text',doc),{nodeType:3,nodeValue:t})
+doc.body=doc.createElement('body');doc.documentElement=doc.createElement('html')
+let root=doc.body.appendChild(doc.createElement('div'));doc.getElementById=()=>root
+const ctx={document:doc,navigator:{userAgent:'Node'},innerWidth:1440,innerHeight:900,HTMLIFrameElement:class{},Element,HTMLElement:Element,console,performance,setInterval,clearInterval,setTimeout,clearTimeout,queueMicrotask,addEventListener(){},removeEventListener(){}}
+const events={},store={},queued=[]
+Object.assign(ctx,{
+ localStorage:{setItem(k,v){store[k]=v},getItem(k){return store[k]||null}},
+ ResizeObserver:class {observe(){} disconnect(){}},
+ requestAnimationFrame(f){queued.push(f);return 1},cancelAnimationFrame(){},matchMedia(){return {matches:false}},
+ addEventListener(k,fn){events[k]=fn},removeEventListener(k,fn){if(events[k]===fn)delete events[k]}
+})
+ctx.window=ctx.self=ctx;doc.defaultView=ctx
+const scripts=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+for(let m of scripts.slice(0,-1))vm.runInNewContext(m[1],ctx)
+ctx.THREE.WebGLRenderer=class{setClearColor(){}setSize(){}clear(){}clearDepth(){}render(){}}
+ctx.THREE.TextureLoader.prototype.load=()=>new ctx.THREE.Texture()
+vm.runInNewContext(scripts.at(-1)[1],ctx)
+const settle=()=>new Promise(resolve=>setTimeout(resolve,32))
+async function fire(target,type,attrs={}){
+ const e={target,type,stopPropagation(){},preventDefault(){},...attrs}
+ for(const fn of root.events[type]||[])fn(e)
+ await settle()
+}
+const all=cls=>root.all.filter(n=>n.attributes.class===cls)
+const by=label=>root.all.find(n=>n.attributes['aria-label']===label)
+const click=async e=>{assert.ok(e,'missing button');await fire(e,'click',{button:0,detail:1})}
+const waitFrame=()=>{for(let i=0;i<75&&queued.length;i++)queued.shift()(i*16.7)}
+const snapshot=()=>JSON.parse(store['runout.collection.4'])
+async function test(){
+ await settle(); waitFrame()
+ assert.equal(all('ghost').length,1)
+ await click(all('ghost')[0])
+ assert.equal(all('result').length,20)
+ await click(by('Добавить Illmatic'))
+ assert.equal(snapshot().rows[0][0].id,'24a2')
+ assert.equal(snapshot().rows[0][0].face,false)
+ const hover={pointerType:'mouse',relatedTarget:null}
+ await fire(all('hit')[0],'pointerover',hover)
+ assert.equal(all('tip').length,1)
+ await fire(all('hit')[0],'pointerout',hover)
+ assert.equal(all('tip').length,0)
+ await click(all('add')[0]);await click(by('Показать каталог'))
+ assert.equal(by('Добавить Illmatic'),undefined)
+ await click(by('Уже в коллекции · показать Illmatic'))
+ assert.equal(snapshot().rows.flat().length,1)
+ for(let name of ['Kid A','My Beautiful Dark Twisted Fantasy','The Low End Theory']){
+   await click(all('add')[0]);await click(by('Показать каталог'));await click(by('Добавить '+name))
+ }
+ waitFrame()
+ assert.equal(all('hit').length,4)
+ assert.deepEqual(snapshot().rows.map(r=>r.length),[2,0,2])
+ for(let n of all('hit')){
+   await fire(n,'click',{button:0,detail:0})
+   waitFrame()
+   console.log('inspect',root.all.find(n=>n.tagName==='H1').textContent)
+   await click(by('Закрыть'))
+ }
+ const data={button:0,pointerType:'mouse',pointerId:1,isPrimary:true,clientX:99,clientY:220}
+ async function move(n,x,y){
+   await fire(n,'pointerdown',data)
+   events.pointermove({...data,clientX:x,clientY:y});await settle()
+   assert.equal(all('insert').length,1)
+   events.pointerup({...data,clientX:x,clientY:y});await settle();waitFrame()
+ }
+ await move(all('hit')[1],474,720)
+ assert.equal(snapshot().rows[1].length,1)
+ await move(all('hit')[3],1600,1010)
+ assert.equal(snapshot().rows[2][1].format,'Кассета')
+ await fire(all('hit')[1],'click',{detail:0,button:0})
+ await click(all('orientation')[0].children[1])
+ await click(all('primary')[0])
+ assert.equal(snapshot().rows[1][0].face,true)
+ await fire(all('hit')[1],'pointerover',hover)
+ assert.equal(all('tip').length,1)
+ await fire(all('hit')[1],'pointerout',hover)
+ await fire(all('hit')[1],'click',{detail:0,button:0})
+ await click(all('orientation')[0].children[0])
+ await click(all('primary')[0])
+ assert.equal(snapshot().rows[1][0].face,false)
+ await fire(all('hit')[1],'click',{detail:0,button:0})
+ await click(by('Удалить из коллекции'))
+ assert.equal(snapshot().rows[1].length,0)
+ await click(all('notice')[0].children.find(c=>c.tagName==='BUTTON'))
+ assert.equal(snapshot().rows[1].length,1)
+ await click(all('expand')[0]);assert.equal(snapshot().page,1)
+ await click(by('Предыдущие полки'));assert.equal(all('hit').length,4)
+ await click(all('add')[0]);await click(by('Показать каталог'))
+ await move(all('preview')[4],250,700)
+ assert.equal(snapshot().rows[1][1].id,'f9ac')
+ await click(all('add')[0]);await click(by('Показать каталог'))
+ await click(all('text')[6])
+ await click(all('actions')[0].children[0])
+ await fire(all('zone manual')[0],'click',{button:0,detail:1,clientX:475,clientY:210})
+ assert.equal(all('hit').length,6)
+ await fire(all('hit')[0],'click',{detail:0,button:0})
+ await click(all('versions')[0].children[2]);await click(all('primary')[0])
+ assert.equal(snapshot().rows[2].length,3)
+ assert.equal(snapshot().rows.flat().length,6)
+ const before=snapshot()
+ root=doc.body.appendChild(doc.createElement('div'))
+ vm.runInNewContext(scripts.at(-1)[1],ctx)
+ await settle();waitFrame()
+ assert.equal(all('hit').length,6)
+ assert.deepEqual(snapshot(),before)
+ console.log('React actions and remount OK')
+ process.exit(0)
+}
+test().catch(e=>{console.error(e);process.exit(1)})

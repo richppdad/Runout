@@ -1,0 +1,130 @@
+import {sample} from './fixtures.js'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import * as THREE from 'three'
+import {width,smallY,formats,fresh,sizes,pitch,layout} from '../src/collection.js'
+import {albums} from '../src/albums.js'
+import {Workshop} from '../src/Models.js'
+import {RoomView,pose,hit,camera,rest} from '../src/Scene.js'
+function kit(){return new Workshop(()=>{},()=>new THREE.Texture())}
+const bounds=o=>new THREE.Box3().setFromObject(o)
+for(const f of formats)test(f+' geometry and inspection',()=>{
+  globalThis.document={createElement:()=>({getContext:()=>({fillText(){}})})}
+  const m=kit(), item=fresh(albums[0],f)
+  const model=m.media(item,true)
+  const dim=bounds(model).getSize(new THREE.Vector3()).toArray()
+  sizes[f].forEach((s,k)=>assert.ok(Math.abs(dim[k]-s)<1.2,f+' dimension '+k+' = '+dim[k]))
+  pose(model,item,1,.35,.2)
+  if(f==='LP')assert.ok(model.userData.disc.position.x>150)
+  if(f==='CD')assert.ok(model.userData.lid.rotation.y<-2.5)
+  if(f==='Кассета')assert.ok(model.children.length>45)
+  assert.ok(Number.isFinite(bounds(model).max.x))
+  m.dispose()
+})
+// World-space separating axes for tilted cartons. Axis-aligned bounding boxes
+// overlap by design when two leaning sleeves touch along their long edge.
+const corners=body=>{
+ const m=body.matrixWorld
+ body.updateMatrixWorld()
+ return [-1,1].flatMap(y=>[-1,1].map(z=>new THREE.Vector3(0,y*157.5,z*1.5).applyMatrix4(m)))
+}
+function clear(a,b){
+ if(Math.abs(a.position.z-b.position.z)>=315)return true
+ const ca=corners(a),cb=corners(b)
+ for(const pts of [ca,cb]){
+   for(const q of [1,2]){
+     const edge=pts[q].clone().sub(pts[0]).normalize()
+     const aa=ca.map(p=>p.dot(edge)),bb=cb.map(p=>p.dot(edge))
+     if(Math.max(...aa)<=Math.min(...bb)+.00001||Math.max(...bb)<=Math.min(...aa)+.00001)return true
+   }
+ }
+ return false
+}
+test('shelf contact, projected hit areas and edge clearance in a 1000 LP collection',()=>{
+ const m=kit(),c=camera()
+ for(const [j,row] of sample(1000,'LP').entries()){
+   let prev
+   const slots=layout(row)
+   for(const slot of slots){
+     const body=m.media(slot.item)
+     const {x,y,z,angle}=rest(slot)
+     body.rotation.set(0,-Math.PI/2,angle,'ZXY')
+     body.scale.y=slot.h/315
+     body.position.set(x,y,z)
+     const b=bounds(body)
+     assert.ok(b.min.x>=-width/2&&b.max.x<=width/2)
+     assert.ok(b.min.y>=0&&b.min.y<.04&&b.max.y<377)
+     assert.ok(b.min.z>-364&&b.max.z<0)
+     if(prev)assert.ok(clear(prev,body),'overlap '+slot.index)
+     else assert.ok(b.min.x< -width/2+1)
+     prev=body
+     const pt=new THREE.Vector3(x,y-pitch*(j%3),z+slot.d/2).project(c)
+     const area=hit(slot,j%3,slots)
+     assert.ok(Math.abs(area.top+area.height/2-(1-pt.y)*50)<.001)
+   }
+ }
+ m.dispose()
+})
+test('only one pair and its compact shelf resident and cache reused on page switch',()=>{
+  const m=kit(), rows=sample(1000)
+  const v={removeItem:RoomView.prototype.removeItem,models:m,scene:new THREE.Scene(),items:new Map(),wake(){}}
+  m.cabinet(v.scene)
+  const n=v.scene.children.length
+  for(let page=0;page<rows.length/3;page++){
+    RoomView.prototype.populate.call(v,rows,page,null,null)
+    const visible=rows.slice(3*page,3*page+3).flat().length
+    assert.equal(v.items.size,visible)
+    assert.equal(v.scene.children.length,n+2*visible+[...v.items.values()].filter(i=>i.face&&!i.small).length)
+  }
+  const size=m.cache.size
+  RoomView.prototype.populate.call(v,rows,0,null,null)
+  assert.equal(size,m.cache.size)
+  m.dispose()
+})
+test('animated insertion maintains clearance from the frame and adjacent media',()=>{
+  const m=kit(),scene=new THREE.Scene(),rows=sample(12)
+  const v=Object.create(RoomView.prototype)
+  Object.assign(v,{models:m,scene,items:new Map(),wake(){},time:0,camera:camera(),renderer:{clear(){},render(){}}})
+  const item=rows[0][2], before=rows.map(r=>r.filter(i=>i!==item))
+  v.populate(before,0,null,null)
+  v.draw(0)
+  v.populate(rows,0,null,item.uid)
+  for(let ms=1;ms<800;ms+=12){
+    v.draw(ms)
+    const b=bounds(v.items.get(item.uid).body)
+    assert.ok(b.max.y<377&&b.min.y>=0&&b.min.z>-364)
+    for(const [id,n] of v.items){
+      if(id!==item.uid)assert.ok(clear(n.body,v.items.get(item.uid).body))
+    }
+  }
+  m.dispose()
+})
+
+test('front cover has no initial jump, moving edges or changing vertical position',()=>{
+ const v=Object.assign(Object.create(RoomView.prototype),{models:kit(),scene:new THREE.Scene(),items:new Map(),wake(){},time:0,camera:camera(),renderer:{clear(){},render(){}}})
+ const a={...fresh(albums[1]),face:true}
+ v.populate([[a],[],[]],0,null,null);v.draw(1)
+ const g=v.items.get(a.uid).body
+ const initial=g.position.clone()
+ v.highlight(a.uid)
+ v.draw(5000)
+ assert.ok(g.position.z-initial.z<1)
+ for(let ms=5016;ms<6000;ms+=16)v.draw(ms)
+ assert.equal(initial.y,g.position.y)
+ assert.equal(g.position.z-initial.z,9)
+ v.models.dispose()
+})
+test('compact spine detail stays local on hover without wire supports',()=>{
+ const v=Object.assign(Object.create(RoomView.prototype),{models:kit(),scene:new THREE.Scene(),items:new Map(),wake(){},time:0,camera:camera(),renderer:{clear(){},render(){}}})
+ const rows=sample(100,'LP')
+ v.populate(rows,0,null,null);v.draw(0)
+ const nodes=[...v.items.values()]
+ const visible=n=>n.body.children.filter(p=>p.visible).length
+ assert.equal(visible(nodes[50]),1)
+ v.highlight(rows[0][50].uid)
+ v.draw(17)
+ assert.ok(visible(nodes[50])>1)
+ assert.equal(visible(nodes[40]),1)
+ assert.ok(nodes.every(n=>!n.end&&!n.support))
+ v.models.dispose()
+})
