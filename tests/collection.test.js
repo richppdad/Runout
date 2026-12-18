@@ -10,6 +10,16 @@ function check(rows,n){
   assert.equal(new Set(rows.flat().map(i=>i.id)).size,n)
   for(const [r,row] of rows.entries()){
     assert.ok(row.every(i=>smallRow(r)===(i.format!=='LP')))
+    if(smallRow(r)){
+      const onTable=layout(row)
+      assert.equal(onTable.length,Math.min(row.length,30))
+      assert.equal(new Set(onTable.map(s=>s.item.slot)).size,onTable.length)
+      for(const slot of onTable){
+        assert.ok(Math.abs(slot.x)+slot.w/2<995)
+        assert.ok(slot.along-slot.h/2>0&&slot.along+slot.h/2<460)
+      }
+      continue
+    }
     assert.ok(used(row)<=span+1e-6)
     let edge=-span/2
     for(const s of layout(row)){
@@ -56,7 +66,7 @@ test('overflow spills onto next shelf, invalid manual drop cannot overwrite',()=
 for(const n of [10,100,500,1000])test(n+' items: bounds, restore and address',()=>{
   const rows=sample(n)
   check(rows,n)
-  const state={...initial(),rows,page:rows.length/3-1}
+  const state={...initial(),rows,unlockedShelves:rows.length/3,page:rows.length/3-1}
   const storage={setItem(k,v){this[k]=v},getItem(k){return this[k]}}
   save(storage,state)
   assert.ok(storage[key].length<160000)
@@ -82,21 +92,22 @@ test('duplicate release rejected even across formats, explicit conversion keeps 
   assert.equal(updated.r,2)
   assert.equal(place(rows,item,2),null)
 })
-test('legacy library deduplicates, keeps first copy and moves small media to the low shelf',()=>{
+test('legacy library deduplicates, keeps first copy and moves small media to the table',()=>{
   const old={rows:[[fresh(albums[0]),fresh(albums[0],'CD')],[fresh(albums[1],'Кассета')]],page:0}
   old.rows[0][0].face=true
   const result=load({getItem:k=>k==='runout.collection.2'?JSON.stringify(old):null})
   assert.deepEqual(result.rows.map(r=>r.length),[1,0,1])
   assert.equal(result.rows[0][0].face,false)
 })
-test('manual insert on the low shelf resolves collisions',()=>{
+test('manual insert on the table resolves collisions',()=>{
   let rows=empty()
   for(let i=0;i<11;i++)rows=insertion(rows,fresh(albums[i],i%2?'Кассета':'CD'),2,710).rows
   check(rows,11)
 })
-test('small media overflow adds a module without filling LP shelves',()=>{
+test('small media overflow stays in the drawer without filling LP shelves',()=>{
  const rows=sample(100,'CD')
- assert.ok(rows.length>3)
+ assert.equal(rows.length,3)
+ assert.equal(rows[2].slice(30).length,70)
  assert.ok(rows.every((row,i)=>smallRow(i)||!row.length))
  check(rows,100)
 })

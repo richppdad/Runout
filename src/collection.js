@@ -6,7 +6,7 @@ export const cover = a => resource('covers/'+a.id+'.jpg')
 export const material = file => resource('materials/'+file+'.webp')
 export const sizes = {LP:[315,315,3],CD:[142,125,10.4],'Кассета':[100.4,63.1,12]}
 export const formats = Object.keys(sizes)
-export const width=1960, span=1912, pitch=405, headroom=377, smallY=-588
+export const width=1960, span=1912, pitch=405, headroom=377, smallY=-490
 export const empty=()=>[[],[],[]]
 export const key='runout.collection.5'
 export const smallRow=r=>r%3===2
@@ -27,8 +27,37 @@ function seed(id){
   n=Math.imul(n^(n>>>16),0x7feb352d)
   return ((n^(n>>>15))>>>0)/4294967296
 }
+export const deskSize=30, columns=10, deskDepth=460, deskAngle=.225
+export const columnX=slot=>(slot%columns-4.5)*188
+export const alongDesk=slot=>deskDepth/2+(1-Math.floor(slot/columns))*146
+const goals=[15,35,60,100,150]
+export const goal=n=>goals[n-1]??150+50*(n-goals.length)
+const total=rows=>rows.reduce((n,row)=>n+row.length,0)
+
+// Slot numbers stay fixed across reordering, even with gaps on the tabletop.
+// The tail is a queue under the desk. Removing a case promotes the first waiter.
+function seat(row){
+  const occupied=new Set(),waiting=[]
+  const seated=row.map(i=>{
+    if(Number.isInteger(i.slot)&&i.slot>=0&&i.slot<deskSize&&!occupied.has(i.slot)){
+      occupied.add(i.slot)
+      return i
+    }
+    waiting.push(i)
+    return null
+  }).filter(Boolean)
+  let free=0
+  for(const item of waiting){
+    while(occupied.has(free))free++
+    seated.push({...item,slot:free<deskSize?free++:undefined})
+  }
+  return seated.sort((a,b)=>(a.slot??deskSize)-(b.slot??deskSize))
+}
 export function layout(row){
-  const small=row[0]?.format!=='LP'
+  if(row[0]&&row[0].format!=='LP')return row.slice(0,deskSize).map((item,index)=>{
+    const [w,h,d]=sizes[item.format],slot=item.slot??index
+    return {item,index,w,h,d,x:columnX(slot),along:alongDesk(slot),shift:0,small:true,step:188}
+  })
   // Set the bottom edge against the board. The next spine leans until the
   // upper edge reaches its neighbour, accounting for the projected thickness.
   let x=-span/2,remaining=used(row),shift=0
@@ -42,7 +71,7 @@ export function layout(row){
     else shift+=Math.max(0,step-t/Math.sqrt(1-(shift/h)**2)-.014-.034*noise)
     const height=item.face?h:h-2.3*seed(item.uid+'h')
     const slot={item,x:x+step/2,w:item.face?w:t,h:height,d:item.face?t:w,step,index,
-      small,shift:shift*height/h,inset:small?32+depth*5:36+depth*7+noise*.5}
+      small:false,shift:shift*height/h,inset:36+depth*7+noise*.5}
     x+=step;remaining-=step
     return slot
   })
@@ -55,15 +84,27 @@ export function locate(rows,uid){
   return null
 }
 export function without(rows,uid){
-  return rows.map(row=>row.filter(i=>i.uid!==uid))
+  return rows.map((row,r)=>{
+    if(!row.some(i=>i.uid===uid))return row
+    const rest=row.filter(i=>i.uid!==uid)
+    return smallRow(r)?seat(rest):rest
+  })
 }
 export function place(rows,item,r,at=Infinity,allowTurn=false){
   if(!Number.isInteger(r)||r<0||r>rows.length+2||smallRow(r)!==(item.format!=='LP'))return null
   if(rows.some(row=>row.some(i=>i.id===item.id&&i.uid!==item.uid)))return null
-  const next=without(rows,item.uid)
+  const next=without(rows,item.uid).slice()
   if(next.length<=r)next.push(...empty())
-  const row=next[r]
-  if(smallRow(r))item={...item,face:true}
+  const row=next[r]=next[r].slice()
+  if(smallRow(r)){
+    const slot=Number.isInteger(at)&&at>=0&&at<deskSize?at:undefined
+    const incoming={...item,face:true,slot}
+    delete incoming.anchor
+    // Give the chosen slot priority over its former occupant.
+    next[r]=seat(slot===undefined?[...row,incoming]:[incoming,...row])
+    const pos=next[r].findIndex(i=>i.uid===item.uid)
+    return {rows:next,r,at:pos,item:next[r][pos]}
+  }
   const free=span-used(row)
   if(!smallRow(r)&&allowTurn&&footprint(item)>free)item={...item,face:false}
   if(footprint(item)>free+1e-6)return null
@@ -82,6 +123,7 @@ export function automatic(rows,item,preferred=0){
   return place(rows,item,rows.length+(item.format==='LP'?0:2))
 }
 export function insertion(rows,item,r,x){
+  if(smallRow(r))return place(rows,item,r,x)
   const row=(rows[r]||[]).filter(i=>i.uid!==item.uid)
   const cells=layout(row), index=cells.findIndex(s=>x<s.x)
   const i=index<0?row.length:index
@@ -90,7 +132,11 @@ export function insertion(rows,item,r,x){
   const anchor=near||!item.face?undefined:Math.min(x,(next?.x??Infinity)-(next?.step??0)/2-footprint(item)/2)
   return place(rows,{...item,anchor},r,i)
 }
-export function fresh(a,format=a.format){
+export function fresh(a,format=a.format,existing){
+  if(existing){
+    const {uid,id,rating,note}=existing
+    return {uid,id,rating,note,format,face:format!=='LP'}
+  }
   return {uid:globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2),id:a.id,format,face:format!=='LP'}
 }
 
@@ -100,8 +146,8 @@ export const words=s=>s.match(/\S+/gu)?.length||0
 const validRating=v=>v==null||Number.isFinite(v)&&v>=1&&v<=5&&Number.isInteger(v*2)
 const validNote=v=>v===undefined||typeof v==='string'&&words(v)<=noteLimit
 export const localDay=(date=new Date())=>[date.getFullYear(),date.getMonth()+1,date.getDate()].map(n=>String(n).padStart(2,'0')).join('-')
-export const initial=(day=localDay())=>({rows:empty(),page:0,dailyCount:0,limitDate:day})
-const roll=(s,day)=>s.limitDate===day?s:{...s,limitDate:day,dailyCount:0}
+export const initial=(day=localDay())=>({rows:empty(),page:0,unlockedShelves:1,limitExhausted:false,dailyCount:0,limitDate:day})
+const roll=(s,day)=>s.limitDate===day?s:{...s,limitDate:day,dailyCount:0,limitExhausted:false}
 const reason=(day,blocked)=>({...initial(day),blocked})
 
 export function load(store,day=localDay()){
@@ -145,21 +191,24 @@ export function load(store,day=localDay()){
       else if(i.rating!==undefined)item.rating=i.rating
       if(!validNote(i.note))damaged=true
       else if(i.note!==undefined)item.note=i.note
-      if(used(next[target])+footprint(item)>span+.0001)overflow.push(item)
+      if(!lp&&Number.isInteger(i.slot))item.slot=i.slot
+      if(lp&&used(next[target])+footprint(item)>span+.0001)overflow.push(item)
       else next[target].push(item)
     }
   })
-  let restored=next
+  let restored=next.map((row,r)=>smallRow(r)?seat(row):row)
   for(const item of overflow)restored=automatic(restored,item).rows
   const result={rows:restored,page:clamp(Number.isInteger(page)?page:0,0,pageCount(restored)-1),
     dailyCount:validCount&&(!validDay||limitDate===day)?dailyCount:0,limitDate:day}
+  result.unlockedShelves=pageCount(restored)
+  result.limitExhausted=result.dailyCount>=dailyLimit
   if(damaged)result.blocked='invalid'
   return result
 }
 export function save(store,state){
   if(state.blocked)return false
   const {rows,page,limitDate,dailyCount}=state
-  store.setItem(key,JSON.stringify({rows,page,limitDate,dailyCount}))
+  store.setItem(key,JSON.stringify({rows,page,limitDate,dailyCount,limitExhausted:dailyCount>=dailyLimit,unlockedShelves:pageCount(rows)}))
   return true
 }
 
@@ -170,11 +219,16 @@ export function change(state,action,day=localDay()){
   const fail=error=>({state:s,error})
   if(type==='day')return {state:s}
   if(type==='page')return {state:{...s,page:clamp(action.page,0,pageCount(rows)-1)}}
-  if(type==='expand')return {state:{...s,rows:[...rows,...empty()],page:pageCount(rows)}}
+  const pages=pageCount(rows),threshold=goal(pages)
+  if(type==='expand'){
+    if(total(rows)<threshold)return fail('locked')
+    return {unlocked:true,state:{...s,rows:[...rows,...empty()],page:pages,unlockedShelves:pages+1}}
+  }
   if(type==='undo'){
     const u=action.token
     if(!u||u.after!==rows)return fail('stale')
-    return {state:{...s,rows:u.before,page:Math.min(page,pageCount(u.before)-1)}}
+    const restored=u.before.concat(rows.slice(u.before.length).map(()=>[]))
+    return {state:{...s,rows:restored,page:Math.min(page,pageCount(u.before)-1)}}
   }
   const found=locate(rows,item.uid)
   const adding=type==='add'
@@ -192,8 +246,8 @@ export function change(state,action,day=localDay()){
     next[found.r][found.at]=updated
     return {state:{...s,rows:next}}
   }
-  const candidate=adding?item:{...found.item,format:item.format,face:item.face,
-    anchor:item.format===found.item.format?found.item.anchor:undefined}
+  const candidate=adding?item:item.format===found.item.format?{...found.item,face:item.face}:
+    {...fresh(catalog.get(item.id),item.format,found.item),face:item.face}
   if(!validRating(candidate.rating)||!validNote(candidate.note))return fail('metadata')
   let plan
   if(type==='remove')plan={rows:without(rows,item.uid),r:found.r}
@@ -205,8 +259,14 @@ export function change(state,action,day=localDay()){
   }else if(type==='format')plan=automatic(rows,candidate,pageOf(found.r))
   else return fail('stale')
   if(!plan)return fail('space')
-  return {state:{...s,rows:plan.rows,page:pageOf(plan.r),dailyCount:s.dailyCount+Number(adding)},
-    undo:{before:rows,after:plan.rows},r:plan.r,arrival:plan.item?.uid}
+  const count=total(plan.rows),dailyCount=s.dailyCount+Number(adding)
+  const unlocked=adding&&count===threshold
+  if(pageCount(plan.rows)>pages&&!unlocked)return fail('space')
+  const next=unlocked&&pageCount(plan.rows)===pages?plan.rows.concat(empty()):plan.rows
+  return {state:{...s,rows:next,page:unlocked?pages:pageOf(plan.r),dailyCount,
+      limitExhausted:dailyCount>=dailyLimit,unlockedShelves:pageCount(next)},
+    unlocked,remaining:adding?threshold-count:null,
+    undo:{before:rows,after:next},r:plan.r,arrival:plan.item?.uid}
 }
 
 // Synchronous receipt for pointer and keyboard handlers, including batched React events.

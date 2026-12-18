@@ -1,8 +1,8 @@
 import * as THREE from 'three'
 import {Workshop} from './Models.js'
-import {layout,pitch,clamp,sizes,smallY} from './collection.js'
+import {layout,pitch,clamp,sizes,smallY,deskAngle,alongDesk,columnX,deskSize} from './collection.js'
 
-export const W=2060,H=1120,base=455,eye=190
+export const W=2060,H=1240,base=455,eye=190
 export const frontZ=5240
 export const planeFactor=frontZ/(frontZ+42)
 export function camera(){
@@ -22,19 +22,45 @@ export function lightScene(){
   scene.add(new THREE.HemisphereLight(0xfff8f2,0xf3d1b8,1.63),keyLight,fill)
   return scene
 }
+// The same table plane drives geometry, ray intersection and DOM targets.
+const sin=Math.sin(deskAngle),cos=Math.cos(deskAngle)
+export function tablePoint(x,along,lift=0){
+  return {x,y:smallY-along*sin+lift*cos,z:-364+along*cos+lift*sin}
+}
+function project({x,y,z}){
+  const k=frontZ/(frontZ-z)
+  return {x:x*k,y:base-eye+(eye-y)*k}
+}
+export function tableRect(slot,w=182,h=140,lift=0){
+  const x=columnX(slot),along=alongDesk(slot)
+  const back=project(tablePoint(x,along-h/2,lift))
+  const front=project(tablePoint(x,along+h/2,lift))
+  const left=project(tablePoint(x-w/2,along,lift))
+  const right=project(tablePoint(x+w/2,along,lift))
+  return {left:50+left.x*100/W,width:(right.x-left.x)*100/W,top:back.y*100/H,height:(front.y-back.y)*100/H}
+}
+export function tableSlot(x,y){
+  const k=(y-base+eye)/frontZ
+  const along=(k*(frontZ+364)-eye+smallY)/(sin+k*cos)
+  const local=x*(frontZ+364-along*cos)/frontZ
+  if(Math.abs(local)>940||along<10||along>450)return -1
+  return clamp(Math.floor((450-along)/146),0,deskSize/10-1)*10+Math.floor((local+940)/188)
+}
 export function rest(slot){
   const {item,x,shift,h,w,d,small,inset}=slot
+  if(small)return {...tablePoint(x,slot.along,d/2),angle:0,tilt:deskAngle-Math.PI/2}
   const angle=Math.asin(shift/h)
-  const tilt=small?0:item.face?-.087:0
+  const tilt=item.face?-.087:0
   const halfH=(h*Math.cos(angle)*Math.cos(tilt)+w*Math.sin(angle)+d*Math.abs(Math.sin(tilt)))/2
   // Face-out sleeves rest with the top edge against the back panel.
-  const z=small||!item.face?-inset-d/2:-364+(d*Math.cos(tilt)-h*Math.sin(tilt))/2+.14
-  return {x:x-shift/2,y:(small?smallY:0)+halfH+.024,z,angle,tilt}
+  const z=!item.face?-inset-d/2:-364+(d*Math.cos(tilt)-h*Math.sin(tilt))/2+.14
+  return {x:x-shift/2,y:halfH+.024,z,angle,tilt}
 }
 export function hit(slot,j,cells=[]){
   const dst=rest(slot), {small,shift,h,step}=slot
+  if(small)return tableRect(slot.item.slot??slot.index,slot.w+8,h+6,slot.d)
   const factor=frontZ/(frontZ-dst.z-slot.d/2)
-  const mid=base-eye+(eye+(small?0:pitch*j)-dst.y)*factor
+  const mid=base-eye+(eye+pitch*j-dst.y)*factor
   const height=h*Math.cos(dst.angle)*factor
   let left=(dst.x-step/2)*factor,right=(dst.x+step/2)*factor
   if(!slot.item.face){
@@ -63,7 +89,12 @@ const mix=(a,b,t)=>a+(b-a)*t
 const smooth=t=>t*t*(3-2*t)
 
 export function pose(model,item,t,tilt=0,vertical=0){
-  if(model.userData.disc)model.userData.disc.position.x=t*164
+  if(model.userData.disc){
+    model.userData.disc.position.x=t*164
+    model.userData.sheen.rotation.z=tilt*.39+vertical*.22
+    model.userData.edgeShadow.position.x=136+21*t
+    model.userData.edgeShadow.visible=t>.1
+  }
   if(model.userData.lid)model.userData.lid.rotation.y=-t*2.75
   model.rotation.y=-.11+tilt*.28
   model.rotation.x=.055+vertical*.3
@@ -88,6 +119,9 @@ export class RoomView{
     this.items=new Map()
     this.time=0
     this.reduce=matchMedia('(prefers-reduced-motion: reduce)').matches
+    this.motion=matchMedia('(prefers-reduced-motion: reduce)')
+    this.onMotion=()=>{this.reduce=this.motion.matches;this.wake()}
+    this.motion.addEventListener?.('change',this.onMotion)
     this.resize=new ResizeObserver(()=>{
       const rect=canvas.getBoundingClientRect()
       const dpr=Math.min(devicePixelRatio||1,2,3200/Math.max(rect.width,1))
@@ -101,7 +135,6 @@ export class RoomView{
     if(!this.frame&&!this.disposed)this.frame=requestAnimationFrame(t=>this.draw(t))
   }
   populate(rows,page,hold,arriving){
-    if(this.models.compact)this.models.compact.visible=!!(rows[3*page+2]?.length||this.stowing)
     const keep=new Set()
     for(let j=0;j<3;j++){
       const slots=layout(rows[3*page+j]||[])
@@ -118,7 +151,7 @@ export class RoomView{
         }
         if(!node){
           const body=this.models.media(item)
-          const shadow=this.models.shadow(this.scene,w,d)
+          const shadow=this.models.shadow(this.scene,w,slot.small?h:d,slot.small)
           this.scene.add(body)
           const shade=item.face&&!slot.small?this.models.plane(this.scene,this.models.print('haze',true,.68),dest.x,dest.y,-362.2,w*1.27,h*1.24):null
           
@@ -135,6 +168,12 @@ export class RoomView{
         }
         if(node.dest.x!==dest.x||node.dest.angle!==dest.angle){node.start=node.x;node.startAngle=node.angle??node.dest.angle;node.glide=0}
         node.dest=dest
+        if(slot.small){
+          const p=tablePoint(slot.x,slot.along,.4)
+          node.shadow.position.set(p.x,p.y,p.z)
+          node.shadow.rotation.x=dest.tilt
+        }
+        if(!item.face)this.models.recess(node.body,slot.index)
         const left=slots[slot.index-1],right=slots[slot.index+1]
         node.interior=!node.face&&left&&!left.item.face&&right&&!right.item.face&&
           slot.x-left.x<4.2&&right.x-slot.x<4.2&&left.item.uid!==hold&&right.item.uid!==hold
@@ -154,6 +193,16 @@ export class RoomView{
   removeItem(n){
     this.scene.remove(n.body,n.shadow)
     if(n.shade)this.scene.remove(n.shade)
+  }
+  snapshot(){
+    // Copy in the same task as rendering. WebGL need not preserve its buffer.
+    const copy=document.createElement('canvas')
+    copy.width=this.canvas.width
+    copy.height=this.canvas.height
+    this.renderer.clear()
+    this.renderer.render(this.scene,this.camera)
+    copy.getContext('2d').drawImage(this.canvas,0,0)
+    return copy
   }
   highlight(id){this.hot=id;this.wake()}
   show(item,kind,at={x:0,y:0}){
@@ -190,10 +239,10 @@ export class RoomView{
       const roll=n.angle+rocking*.044*fly
       n.body.rotation.set(angle,n.face?0:-Math.PI/2,roll,'ZXY')
       const reach=n.face&&!n.small?682:531
-      const worldZ=n.dest.z+pull+travel*(n.needsRoom?reach:Math.min(63,reach))
+      const worldZ=n.small?n.dest.z+pull*sin+travel*80:n.dest.z+pull+travel*(n.needsRoom?reach:Math.min(63,reach))
       // Seating is a translation along the sleeve depth. Finish the lift
       // before touching the inclined neighbours, including in reduced motion.
-      const lift=n.face?travel*(n.small?5:12):n.needsRoom?12*smooth(clamp((travel-.75)/.25,0,1)):0
+      const lift=n.small?pull*cos+travel*52:n.face?travel*12:n.needsRoom?12*smooth(clamp((travel-.75)/.25,0,1)):0
       const floorY=n.small?smallY:-n.row*pitch
       const seat=floorY+(n.h*Math.cos(n.angle)+3*Math.sin(n.angle))/2+.024
       n.body.position.set(n.x,(n.face?n.dest.y:seat)+lift,worldZ)
@@ -213,7 +262,7 @@ export class RoomView{
         n.shade.visible=n.arrival>.6
       }
       const gap=n.face?0:Math.sin(n.angle)*n.h/2
-      n.shadow.position.set(n.x+gap,.33+floorY,n.dest.z+pull*.35)
+      if(!n.small)n.shadow.position.set(n.x+gap,.33+floorY,n.dest.z+pull*.35)
       // Dense rows hide the two 315 mm sides, but reveal them as soon as
       // a sleeve comes forward or one of its neighbours leaves.
       const compact=n.interior&&n.arrival===1&&n.glide===1&&!pull&&(!this.hot||!n.neighbours.includes(this.hot))
@@ -231,19 +280,19 @@ export class RoomView{
       f.t=Math.min(1,f.t+dt2/.68)
       const t=smooth(clamp(f.t*1.45,0,1))
       const mobile=matchMedia('(max-width:760px),(max-aspect-ratio:1/1)').matches&&!matchMedia('(max-height:500px) and (orientation:landscape)').matches
-      const tx=view?(mobile?0:-W*.185):f.target.x,ty=view?0:f.target.y
+      const tx=view?(mobile?0:-W*.215):f.target.x,ty=view?0:f.target.y
       const x=this.reduce?tx:spring(f.x,tx,dt,view?158:330,view?22:30)
       const y=this.reduce?ty:spring(f.y,ty,dt,view?158:330,view?22:30)
       const tilt=this.reduce?0:spring(f.tilt,view?clamp(f.target.x/900,-.85,.85):clamp(-f.x.v/3800,-.38,.38),dt)
       const up=this.reduce?0:spring(f.up,view?clamp(-f.target.y/800,-.6,.6):clamp(f.y.v/4000,-.25,.25),dt)
       const lp=f.item.format==='LP',cd=f.item.format==='CD'
-      const scale=view?Math.min(635/h,(mobile?1570:1050)/w/(lp?1.58:cd?2:1.1)):Math.min(292/w,282/h)
+      const scale=view?Math.min(635/h,(mobile?1570:965)/w/(lp?1.58:cd?2:1.1)):Math.min(292/w,282/h)
       const open=view?smooth(clamp((f.t-.28)/.72,0,1)):0
       f.g.scale.setScalar(scale*(.38+t*.62))
       f.g.position.set(x+(lp?-82:cd?55:0)*scale*open,y,0)
       pose(f.g,f.item,open,tilt,up)
       if(!view)f.g.rotation.z+=tilt*.27
-      this.shade.material.opacity=.215*t
+      this.shade.material.opacity=.115*t
       r.clearDepth()
       // Background dimming must precede the opaque parts of the inspected model.
       if(view){
@@ -260,6 +309,7 @@ export class RoomView{
   }
   destroy(){
     this.disposed=true
+    this.motion.removeEventListener?.('change',this.onMotion)
     this.resize.disconnect()
     if(this.frame)cancelAnimationFrame(this.frame)
     this.models.dispose()

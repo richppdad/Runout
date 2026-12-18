@@ -65,14 +65,14 @@ test('shelf contact, projected hit areas and edge clearance in a 1000 LP collect
  }
  m.dispose()
 })
-test('only one pair and its compact shelf resident and cache reused on page switch',()=>{
+test('only one pair and its tabletop resident and cache reused on page switch',()=>{
   const m=kit(), rows=sample(1000)
   const v={removeItem:RoomView.prototype.removeItem,models:m,scene:new THREE.Scene(),items:new Map(),wake(){}}
   m.cabinet(v.scene)
   const n=v.scene.children.length
   for(let page=0;page<rows.length/3;page++){
     RoomView.prototype.populate.call(v,rows,page,null,null)
-    const visible=rows.slice(3*page,3*page+3).flat().length
+    const visible=rows[3*page].length+rows[3*page+1].length+Math.min(rows[3*page+2].length,30)
     assert.equal(v.items.size,visible)
     assert.equal(v.scene.children.length,n+2*visible+[...v.items.values()].filter(i=>i.face&&!i.small).length)
   }
@@ -144,4 +144,22 @@ test('reduced motion seats a sleeve and its neighbours in a single frame',()=>{
     assert.equal(n.body.position.z,n.dest.z+(id===item.uid?34:0))
   }
   v.models.dispose()
+})
+
+test('all thirty desk slots round-trip through the camera and keep discs on the surface',async()=>{
+  const {tableRect,tableSlot,tablePoint,W,H}=await import('../src/Scene.js')
+  for(const format of ['CD','Кассета']){
+    const slots=layout(sample(32,format)[2])
+    assert.equal(slots.length,30)
+    for(const [i,s] of slots.entries()){
+      const rect=tableRect(i),dst=rest(s)
+      assert.equal(tableSlot(W*((rect.left+rect.width/2)/100-.5),H*(rect.top+rect.height/2)/100),i)
+      const bottom=new THREE.Vector3(0,0,-s.d/2).applyAxisAngle(new THREE.Vector3(1,0,0),dst.tilt)
+      bottom.add(new THREE.Vector3(dst.x,dst.y,dst.z))
+      const surface=tablePoint(s.x,s.along)
+      assert.ok(Math.abs(bottom.y-surface.y)<1e-5&&Math.abs(bottom.z-surface.z)<1e-5)
+      for(const other of slots.slice(i+1))assert.ok(Math.abs(s.x-other.x)>s.w||Math.abs(s.along-other.along)>s.h)
+    }
+  }
+  assert.equal(tableSlot(0,500),-1)
 })

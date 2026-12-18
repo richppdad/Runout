@@ -91,9 +91,10 @@ test('undo preserves quota and date, rejects obsolete snapshots and clamps the p
   assert.equal(c.get().dailyCount,0)
   assert.equal(c.get().rows[0][0].note,'still here')
   const added=c.apply({type:'add',item:item(2)},tomorrow)
-  c.apply({type:'expand'},tomorrow)
+  assert.equal(c.apply({type:'expand'},tomorrow).error,'locked')
+  c.apply({type:'add',item:item(3)},tomorrow)
   assert.equal(c.apply({type:'undo',token:added.undo},tomorrow).error,'stale')
-  assert.equal(c.get().page,1)
+  assert.equal(c.get().page,0)
 })
 test('ratings and notes persist through physical edits at the limit without a new UID',()=>{
   const c=createCollection(filled()),a=c.get().rows[0][0],store=memory()
@@ -121,4 +122,54 @@ test('ratings and notes persist through physical edits at the limit without a ne
   assert.deepEqual(JSON.parse(JSON.stringify(find())),locate(copy.rows,a.uid).item)
   assert.equal(copy.dailyCount,dailyLimit)
   assert.ifError(edit({note:''}).error)
+})
+
+test('unlock thresholds, legacy expansion, removal and undo preserve earned cabinets',()=>{
+  let s=initial(today)
+  const expected=[15,35,60,100,150,200]
+  let unlocked=1
+  for(let n=1;n<=201;n++){
+    const day=localDay(new Date(2026,11,19+Math.floor((n-1)/10)))
+    const next=change(s,{type:'add',item:{uid:'lp'+n,id:'release'+n,format:'LP',face:false}},day)
+    assert.ifError(next.error)
+    s=next.state
+    assert.equal(s.limitExhausted,n%10===0)
+    assert.equal(s.dailyCount,1+(n-1)%10)
+    assert.equal(next.unlocked,expected.includes(n))
+    if(next.unlocked){
+      unlocked++
+      assert.equal(s.page,unlocked-1)
+      const undone=change(s,{type:'undo',token:next.undo},day).state
+      assert.equal(undone.rows.flat().length,n-1)
+      assert.equal(undone.rows.length,3*unlocked)
+      assert.equal(undone.dailyCount,s.dailyCount)
+      const removed=change(s,{type:'remove',item:s.rows.flat()[0]},day).state
+      assert.equal(removed.unlockedShelves,unlocked)
+    }
+    assert.equal(s.unlockedShelves,unlocked)
+    assert.equal(change(s,{type:'expand'},day).error,'locked')
+  }
+  const old={...initial(today),rows:[albums.slice(0,15).map(a=>fresh(a,'LP')),[],[]]}
+  const expanded=run(old,{type:'expand'}).state
+  assert.equal(expanded.page,1)
+  const store=memory()
+  save(store,expanded)
+  assert.deepEqual(load(store,today),expanded)
+})
+
+test('drawer is persistent, promotes the oldest waiting case and accepts a manual swap',async()=>{
+  const {sample}=await import('./fixtures.js')
+  const rows=sample(36,'CD')
+  const [first,...rest]=rows[2]
+  const hidden=rest[29]
+  const state={...initial(today),rows}
+  const next=run(state,{type:'move',item:hidden,r:2,x:0}).state
+  assert.equal(next.rows[2][0].uid,hidden.uid)
+  assert.equal(next.rows[2].length,36)
+  assert.equal(next.dailyCount,0)
+  const removed=run(state,{type:'remove',item:first}).state
+  assert.equal(removed.rows[2][0].uid,hidden.uid)
+  const store=memory()
+  save(store,removed)
+  assert.deepEqual(load(store,today),removed)
 })

@@ -1,12 +1,13 @@
 import React from 'react'
 import {albums} from './albums.js'
-import {createCollection,dailyLimit,noteLimit,words,catalog,clamp,cover,formats,fresh,insertion,layout,load,locate,matches,pageCount,save,span,used,pageOf,smallRow} from './collection.js'
-import {RoomView,W,H,base,hit,planeFactor} from './Scene.js'
+import {createCollection,dailyLimit,noteLimit,words,catalog,clamp,cover,formats,fresh,insertion,layout,load,locate,matches,pageCount,save,localDay,span,used,pageOf,smallRow,footprint,deskSize,goal} from './collection.js'
+import {RoomView,W,H,base,hit,planeFactor,tableSlot,tableRect} from './Scene.js'
+
+import {slide,clickSound,useCabinetSwipe} from './navigation.js'
 
 const el=React.createElement
 const {useState,useRef,useLayoutEffect,useEffect}=React
 const icons={
-  shelf:'M3 6h18M3 12h10M3 18h10M18 13v8M14 17h8',
   down:'M5 9l7 7 7-7',
   search:'M17 17l5 5 M19 10.8a8.2 8.2 0 1 1-16.4 0 8.2 8.2 0 1 1 16.4 0Z',
   plus:'M12 4v16M4 12h16',close:'M5 5l14 14M5 19 19 5',left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',
@@ -17,8 +18,8 @@ function icon(name,size=20){
   return el('svg',{width:size,height:size,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.5,strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true},el('path',{d:icons[name]}))
 }
 const num=n=>String(n).padStart(2,'0')
-const label=r=>smallRow(r)?'CD и кассеты':'Полка '+num(pageOf(r)*2+r%3+1)
-const destination=i=>i.format==='LP'?'на полку':'в секцию'
+const label=r=>smallRow(r)?'Стол':'Полка '+num(pageOf(r)*2+r%3+1)
+const destination=i=>i.format==='LP'?'на полку':'на стол'
 const title=i=>catalog.get(i.id).artist+' — '+catalog.get(i.id).title
 const fmt=s=>s==='LP'?'Винил':s
 const percent=values=>Object.fromEntries(Object.entries(values).map(([k,v])=>[k,v+'%']))
@@ -65,7 +66,7 @@ function Personal({item,edit}){
         onPointerLeave:()=>setPreview(null),onClick:e=>rate(value(e))},
         ...Array.from({length:5},(_,i)=>el('i',{key:i,'aria-hidden':true,style:{'--fill':clamp(display-i,0,1)*100+'%'}}))),
       el('span',null,display?String(display).replace('.',','):'Без оценки'),
-      rating&&el('button',{className:'reset','aria-label':'Сбросить оценку',onClick:()=>rate(null)},icon('close',15))),
+      rating&&el('button',{className:'reset','aria-label':'Сбросить оценку',onClick:()=>rate(null)},'Сбросить')),
     el('button',{className:'noteToggle',ref:trigger,'aria-expanded':open,'aria-controls':'personal-note',
       onClick:()=>{setOpen(!open);setExcess(false)}},el('span',null,open?'Заметка':note.trim()||'Добавить заметку'),icon('down',16)),
     open&&el('div',{className:'editor',id:'personal-note'},
@@ -76,7 +77,7 @@ function Personal({item,edit}){
           setExcess(over)
           if(!over)edit({note})
         }}),
-      el('small',{id:'word-limit',role:'status'},excess?'Не больше '+noteLimit+' слов':words(note)+' из '+noteLimit+' слов')))
+      el('small',{id:'word-limit',role:'status'},excess?'Не больше '+noteLimit+' слов':words(note)+' / '+noteLimit)))
 }
 
 // Keep pointer feedback out of the shelf and catalog render path.
@@ -86,6 +87,18 @@ const Peek=React.forwardRef(function Peek(_,ref){
   return tip&&el('div',{className:'tip',style:{left:clamp(tip.x+(tip.x>innerWidth*.64?-99:99),83,innerWidth-83),top:clamp(tip.y-64,22,innerHeight-174)}},
       el('img',{src:cover(catalog.get(tip.item.id)),alt:''}),el('strong',null,catalog.get(tip.item.id).title),el('span',null,catalog.get(tip.item.id).artist))
 })
+
+function Remove({confirm}){
+  const [deadline,arm]=useState(0)
+  useEffect(()=>{
+    if(!deadline)return
+    const timer=setTimeout(()=>arm(0),Math.max(0,deadline-Date.now()))
+    return ()=>clearTimeout(timer)
+  },[deadline])
+  const text=deadline?'Точно удалить?':'Удалить из коллекции'
+  return el('button',{className:'secondary remove','aria-label':text,title:text,
+    onClick:()=>Date.now()<deadline?confirm():arm(Date.now()+3000)},deadline?text:icon('trash',18))
+}
 
 export function Room({storage}){
   const [collection]=useState(()=>createCollection(load(storage)))
@@ -107,6 +120,17 @@ export function Room({storage}){
   const pages=pageCount(rows)
   const valid=drag?.plan
   const moving=!!drag
+  const prior=useRef({page,pages}),handle=useRef()
+  const left=dailyLimit-state.dailyCount,threshold=goal(pages)
+  const overflow=rows[page*3+2].slice(deskSize)
+  const spots=React.useMemo(()=>drag?.item.format&&drag.item.format!=='LP'?
+    Array.from({length:deskSize},(_,k)=>percent(tableRect(k))):[],[drag?.item.format])
+  const allowed=React.useMemo(()=>{
+    if(!drag)return []
+    if(drag.item.format!=='LP')return [2]
+    return [0,1].filter(j=>used(rows[page*3+j].filter(i=>i.uid!==drag.item.uid))+footprint(drag.item)<=span+.0001)
+  },[drag?.item,page,rows])
+  useCabinetSwipe(viewport,stage,d=>go(page+d),!!(panel||active||moving))
   const current=active&&locate(rows,active.uid)
   const a=active&&catalog.get(active.id)
   function notify(text,undo=null){
@@ -124,12 +148,21 @@ export function Room({storage}){
     peek.current?.(item?{item,...screen}:null)
   }
   function search(mode='catalog',open=false){
-    expand(open||mode==='mine')
+    expand(open||mode!=='catalog')
     announce(null);setNote(null);setPanel(mode);setQ('');setSlice(40)
   }
   function go(p){
+    if(p<0||p>=pages||p===page)return false
     announce(null)
+    if(drag)setDrag({...drag,plan:null,row:null})
     collection.apply({type:'page',page:p})
+    return true
+  }
+  function expandCabinet(){
+    if(page<pages-1){go(page+1);return}
+    const result=collection.apply({type:'expand'})
+    if(result.error){notify('До следующего шкафа · '+count+' / '+threshold);return}
+    announce(null);clickSound();notify('Новый шкаф открыт')
   }
   function commit(action){
     const result=collection.apply(action)
@@ -144,7 +177,11 @@ export function Room({storage}){
     setDrag(null);setActive(null);setPanel(null);announce(null)
     pending.current=null
     const message={remove:'Убрано из коллекции',turn:'Разворот сохранён',format:'Формат изменён'}
-    notify(message[action.type]||label(r)+' · '+catalog.get(action.item.id).title,()=>{
+    if(result.unlocked)clickSound()
+    const status=result.unlocked?'Открыт новый шкаф · '+label(r)+' · '+catalog.get(action.item.id).title:
+      result.remaining===2?'Ещё 2 альбома — и откроется новый шкаф':
+      result.remaining===1?'Ещё 1 альбом — и откроется новый шкаф':null
+    notify(status||message[action.type]||label(r)+' · '+catalog.get(action.item.id).title,()=>{
       collection.apply({type:'undo',token:undo})
       setNote(null)
     })
@@ -173,12 +210,12 @@ export function Room({storage}){
   function target(item,x,y){
     const box=viewport.current.getBoundingClientRect(), p=coord(x,y)
     const screenY=H/2-p.y
-    const row=page*3+(screenY>=base+441?2:screenY>=base+14?1:0)
-    const compact=smallRow(row)
+    const compact=item.format!=='LP'
+    const j=compact?2:screenY>base+14?1:0
+    const row=page*3+j,floor=base+j*405
+    const point={x:compact?tableSlot(p.x,screenY):p.x/planeFactor}
     const inside=x>=box.left&&x<=box.right&&y>=box.top&&y<=box.bottom&&
-      Math.abs(p.x)<985&&screenY>base-395&&screenY<base+599&&compact===(item.format!=='LP')
-    const floor=base+(compact?588:(row%3)*405)
-    const point={x:p.x/planeFactor}
+      (compact?point.x>=0:Math.abs(p.x)<976&&screenY>=floor-377&&screenY<=floor)
     if(!item.face){
       // Invert the same sloped projection used for each pointer target.
       const rowCells=layout(rows[row].filter(i=>i.uid!==item.uid))
@@ -187,7 +224,7 @@ export function Room({storage}){
       if(near)point.x+=t*near.shift
     }
     const plan=inside?insertion(rows,item,row,point.x):null
-    return {item,plan,row,inside,x:point.x}
+    return {item,plan,row:inside?row:null,inside,x:point.x,manual:drag?.manual,adding:drag?.adding}
   }
   function grab(e,item,fromCatalog=false){
     if(e.button!==0||!e.isPrimary||moving||active)return
@@ -208,10 +245,46 @@ export function Room({storage}){
   function choose(item){
     dismiss()
     setNote(null)
-    setDrag({item,manual:true,plan:null,adding:!current})
+    centerItem(item,!current)
+  }
+  function centerItem(item,adding){
+    pending.current=null
+    last.current=null
+    setDrag({item,manual:true,plan:null,adding,position:{x:0,y:0}})
+  }
+  useLayoutEffect(()=>{
+    if(!drag?.manual||pending.current)return
+    const v=viewport.current
+    function align(first=false){
+      if(pending.current)return
+      const rect=stage.current.getBoundingClientRect()
+      const x=rect.width<=v.clientWidth ? .5 : ((v.scrollLeft||0)+(v.clientWidth||rect.width)/2)/rect.width
+      const pos={x:(x-.5)*W,y:0}
+      if(handle.current)handle.current.style.left=x*100+'%'
+      if(first)view.current?.show(drag.item,'drag',pos)
+      else view.current?.point(pos.x,0)
+    }
+    align(true)
+    const follow=()=>align()
+    v.addEventListener('scroll',follow)
+    window.addEventListener('resize',follow)
+    return ()=>{
+      v.removeEventListener('scroll',follow)
+      window.removeEventListener('resize',follow)
+    }
+  },[drag?.manual,drag?.item,drag?.position,page])
+  function take(e){
+    if(e.button!==0||!e.isPrimary)return
+    e.preventDefault()
+    setNote(null)
+    setDrag({...drag,position:null})
+    pending.current={item:drag.item,x:e.clientX,y:e.clientY,id:e.pointerId,lifted:true,adding:drag.adding}
   }
   function drop(t,adding){
     pending.current=null
+    if(drag?.manual&&(!t.inside||!t.plan&&t.x!==undefined)){
+      centerItem(t.item,adding);notify('Нет места');return
+    }
     if(!t.inside){dismiss();notify('Перенос отменён');return}
     commit({type:adding?'add':'move',item:t.item,r:t.row,x:t.x})
   }
@@ -241,12 +314,13 @@ export function Room({storage}){
     // Consume the landing only once the new mesh can actually be inserted.
     if(arrive.current&&(moving||active))return
     if(view.current)view.current.reduce=matchMedia('(prefers-reduced-motion: reduce)').matches
-    if(view.current)view.current.stowing=!!drag&&drag.item.format!=='LP'
+    if(page!==prior.current.page)slide(stage.current,view.current,Math.sign(page-prior.current.page),pages>prior.current.pages)
+    prior.current={page,pages}
     view.current?.populate(visible,page,drag?.item.uid||current?.item.uid,arrive.current)
     if(arrive.current){
       const placed=locate(rows,arrive.current)
       const container=viewport.current
-      if(placed&&stage.current.clientWidth>container.clientWidth){
+      if(placed&&pageOf(placed.r)===page&&stage.current.clientWidth>container.clientWidth&&(!smallRow(placed.r)||placed.at<deskSize)){
         const slot=layout(rows[placed.r])[placed.at]
         container.scrollLeft=stage.current.clientWidth*(.5+slot.x/W)-container.clientWidth/2
       }
@@ -256,9 +330,9 @@ export function Room({storage}){
   // Ratings and notes change the saved rows but leave every mesh untouched.
   },[state.geometry,drag?.plan,page,moving,active?.uid])
   useLayoutEffect(()=>{
-    if(panel)input.current?.focus()
     if(active)closeButton.current?.focus({preventScroll:true})
-  },[panel,active?.uid])
+  },[!!active])
+  useLayoutEffect(()=>{if(panel)input.current?.focus()},[panel])
   useEffect(()=>{
     if(state.blocked||state!==collection.get())return
     try{save(storage,state);setWarning(null)}
@@ -274,10 +348,15 @@ export function Room({storage}){
       midnight=setTimeout(reset,next-now+50)
     }
     reset()
+    const checkDate=()=>{if(collection.get().limitDate!==localDay())reset()}
+    window.addEventListener('pointerdown',checkDate,true)
+    window.addEventListener('keydown',checkDate,true)
     window.addEventListener('focus',reset)
     document.addEventListener('visibilitychange',reset)
     return ()=>{
       clearTimeout(midnight)
+      window.removeEventListener('pointerdown',checkDate,true)
+      window.removeEventListener('keydown',checkDate,true)
       window.removeEventListener('focus',reset)
       document.removeEventListener('visibilitychange',reset)
     }
@@ -297,7 +376,7 @@ export function Room({storage}){
       const pos=coord(e.clientX,e.clientY)
       view.current?.point(pos.x,pos.y)
       const t=target(p.item,e.clientX,e.clientY)
-      if(t.plan?.item.anchor!==drag?.plan?.item.anchor||t.plan?.at!==drag?.plan?.at||t.plan?.r!==drag?.plan?.r||t.inside!==drag?.inside||drag?.row!==t.row)
+      if(t.plan?.item.slot!==drag?.plan?.item.slot||t.plan?.item.anchor!==drag?.plan?.item.anchor||t.plan?.at!==drag?.plan?.at||t.plan?.r!==drag?.plan?.r||t.inside!==drag?.inside||drag?.row!==t.row)
         setDrag(t)
     }
     function up(e){
@@ -305,7 +384,8 @@ export function Room({storage}){
       if(!p||p.id!==e.pointerId)return
       clearTimeout(p.delay)
       pending.current=null
-      if(p.lifted)drop(target(p.item,e.clientX,e.clientY),p.adding)
+      if(p.lifted&&drag?.manual&&Math.hypot(e.clientX-p.x,e.clientY-p.y)<5)centerItem(p.item,p.adding)
+      else if(p.lifted)drop(target(p.item,e.clientX,e.clientY),p.adding)
       else if(Math.hypot(e.clientX-p.x,e.clientY-p.y)<7)inspect(p.item,coord(p.x,p.y))
     }
     function abort(){
@@ -334,7 +414,7 @@ export function Room({storage}){
     return ()=>{for(const [k,fn] of Object.entries(handlers))window.removeEventListener(k,fn)}
   })
   useEffect(()=>{
-    if(!moving||drag.manual)return
+    if(!moving||drag.manual&&drag.position)return
     let nextTime=0
     const handle=setInterval(()=>{
       const p=last.current, v=viewport.current
@@ -354,12 +434,12 @@ export function Room({storage}){
       }
     },45)
     return ()=>clearInterval(handle)
-  },[moving,page])
+  },[moving,page,drag?.item,!!drag?.position])
   function shelf(j){
     const r=page*3+j, row=visible[r]||[],compact=smallRow(r)
     const cells=layout(row)
     const manual=drag?.manual
-    const start=100*(compact?base+433:base+405*j-377)/H
+    const start=100*(compact?base+443:base+405*j-377)/H
     return el('section',{key:r,className:'shelf','aria-label':label(r)},
       !count&&j===0&&!moving&&el('button',{className:'ghost',onClick:()=>search(),'aria-label':'Добавь первый альбом'},
         el('span',{className:'ghostLP'}),el('span',{className:'paper'},el('b',null,icon('plus',24)),el('strong',null,'Добавь первый альбом'))),
@@ -384,6 +464,7 @@ export function Room({storage}){
         }
         if(fallback&&item.face)style.backgroundImage='url("'+cover(catalog.get(item.id))+'")'
         if(fallback&&!item.face){style.width='max(4px, .18%)';style.backgroundColor=catalog.get(item.id).edge[5]}
+        if(placeholder&&!valid)return null
         if(placeholder)return el('i',{key:'insert',className:'insert',style})
         return el('button',{key:item.uid,className:'hit',style,'aria-label':title(item)+' · '+fmt(item.format),
           onContextMenu:e=>e.preventDefault(),
@@ -402,16 +483,19 @@ export function Room({storage}){
           }},onBlur:()=>announce(null),
           onClick:e=>{if(e.detail===0&&!moving)inspect(item)}})
       })),
-      moving&&compact===(drag.item.format!=='LP')&&el('button',{className:'zone'+(drag.row===r?' over':'')+(manual?' manual':''),
-        style:{top:start+'%',height:(compact?100-start:377/H*100)+'%'},
+      moving&&allowed.includes(j)&&el('button',{className:'zone'+(drag.row===r?' over':'')+(manual?' manual':''),
+        'aria-label':compact?'Положить на стол':'Поставить на полку '+(j+1),
+        style:{top:start+'%',height:(compact?169:377)/H*100+'%'},
         onClick:e=>drop(e.detail===0?{inside:true,item:drag.item,row:r}:target(drag.item,e.clientX,e.clientY),drag.adding)},
-        el('span',null,compact?'CD и кассеты':label(r)+' · '+Math.max(0,Math.floor(span-used(row)))+' мм свободно')))
+        compact?null:el('span',null,label(r))),
+      moving&&compact&&allowed.includes(2)&&spots.map((style,k)=>
+        el('i',{key:k,className:'spot'+(valid?.item.slot===k?' lit':''),style})))
   }
   // While editing a note the inspector hides the shelf controls. Keep them
   // mounted for focus restoration without laying out every spine per keystroke.
   const shelfControls=React.useMemo(()=>[shelf(0),shelf(1),shelf(2)],
     [active?null:visible,page,drag,panel,fallback,active?.uid])
-  const hits=!panel?[]:panel==='mine'?[...owned.values()].map(v=>({...v,a:catalog.get(v.item.id)})):albums.map(a=>({a,...owned.get(a.id)}))
+  const hits=!panel?[]:panel==='drawer'?overflow.map(item=>({item,r:page*3+2,a:catalog.get(item.id)})):panel==='mine'?[...owned.values()].map(v=>({...v,a:catalog.get(v.item.id)})):albums.map(a=>({a,...owned.get(a.id)}))
   const results=panel?hits.filter(v=>matches(v.a,q)):[]
   function result({a,item,r}){
     const id=item||fresh(a,format||a.format)
@@ -419,14 +503,14 @@ export function Room({storage}){
       el('button',{className:'preview',onPointerDown:e=>grab(e,id,true),onClick:e=>{if(!e.detail)inspect(id)},'aria-label':'Открыть '+a.title},
         el('img',{src:cover(a),draggable:false,alt:'',loading:'lazy'})),
       el('button',{className:'text',onClick:()=>inspect(id)},el('strong',null,a.title),el('small',null,a.artist+' · '+a.year+' · '+fmt(id.format)+(item?' · '+label(r):''))),
-      el('button',{className:'round',onClick:()=>{if(item){setPanel(null);go(pageOf(r));reveal(item,r)}else commit({type:'add',item:id})},
+      el('button',{className:'round',onClick:()=>{if(panel==='drawer')inspect(item);else if(item){setPanel(null);go(pageOf(r));reveal(item,r)}else commit({type:'add',item:id})},
         'aria-label':item?'Уже в коллекции · показать '+a.title:'Добавить '+a.title,title:item?'Показать в коллекции':'Добавить '+destination(id)},icon(item?'right':'plus',18)))
   }
   function reveal(item,r){
     cancelReveal()
     revealFrame.current=requestAnimationFrame(()=>{
       const v=viewport.current, cell=layout(rows[r]).find(s=>s.item.uid===item.uid)
-      if(!cell)return
+      if(!cell){search('drawer');return}
       v.scrollLeft=stage.current.clientWidth*(.5+cell.x/W)-v.clientWidth/2
       view.current?.highlight(item.uid)
       revealTimer.current=setTimeout(()=>{if(view.current?.hot===item.uid)view.current.highlight(null)},1600)
@@ -437,10 +521,10 @@ export function Room({storage}){
     const full=expanded||!!q
     return el('div',{className:'curtain',onPointerDown:e=>{if(e.target===e.currentTarget)dismiss()}},
       el('aside',{className:'catalog'+(full?' open':''),role:'dialog','aria-label':'Поиск по альбомам'},
-        el('div',{className:'search glass'},el('span',{className:'brand'},'Runout'),icon('search',19),el('input',{ref:input,placeholder:'Альбом или исполнитель',value:q,onKeyDown:e=>{if(e.key==='ArrowDown'||e.key==='Enter'){e.preventDefault();expand(true);if(full&&results.length&&e.key==='Enter'){const v=results[0];inspect(v.item||fresh(v.a,format||v.a.format))}}},onChange:e=>{setQ(e.target.value);setSlice(40)},'aria-label':'Поиск',autoComplete:'off'}),
+        el('div',{className:'search glass'},el('span',{className:'brand'},panel==='drawer'?'Ящик':'Runout'),icon('search',19),el('input',{ref:input,placeholder:'Альбом или исполнитель',value:q,onKeyDown:e=>{if(e.key==='ArrowDown'||e.key==='Enter'){e.preventDefault();expand(true);if(full&&results.length&&e.key==='Enter'){const v=results[0];inspect(v.item||fresh(v.a,format||v.a.format))}}},onChange:e=>{setQ(e.target.value);setSlice(40)},'aria-label':'Поиск',autoComplete:'off'}),
           el('button',{className:'end',type:'button',onClick:()=>full?dismiss():expand(true),'aria-label':full?'Закрыть поиск':'Показать каталог'},icon(full?'close':'down',17))),
         full&&el('div',{className:'matches glass'},
-        el('div',{className:'bar'},
+        panel!=='drawer'&&el('div',{className:'bar'},
           el('div',{className:'tabs',style:{'--part':panel==='mine'?1:0}},...['catalog','mine'].map((tab,i)=>el('button',{key:tab,className:panel===tab?'selected':'',onClick:()=>search(tab,true)},i?'Мои · '+count:'Каталог'))),
           panel==='catalog'&&el('label',{className:'formatLabel'},el('span',null,'Формат'),el('select',{className:'filters','aria-label':'Формат при добавлении',value:format,onChange:e=>setFormat(e.target.value)},...['',...formats].map(f=>el('option',{key:f,value:f},fmt(f)||'Авто'))))),
         el('div',{className:'results'},...results.slice(0,slice).map(result),
@@ -449,45 +533,60 @@ export function Room({storage}){
   }
   function detail(){
     return el('div',{className:'detail',role:'dialog','aria-modal':true,'aria-label':a.title,onClick:e=>{if(e.target===e.currentTarget)dismiss()}},
-      el('button',{className:'close round',onClick:dismiss,ref:closeButton,'aria-label':'Закрыть'},icon('close')),
       fallback&&el('img',{className:'backup',src:cover(a),alt:a.title}),
       el('article',{className:'glass'},
+        el('button',{className:'close round',onClick:dismiss,ref:closeButton,'aria-label':'Закрыть'},icon('close')),
         el('h1',null,a.title),el('p',null,a.artist),
         el('div',{className:'metadata'},a.year+'  ·  '+a.genre),
         el('div',{className:'versions',style:{'--part':formats.indexOf(active.format)}},...formats.map(f=>el('button',{key:f,'aria-pressed':f===active.format,onClick:()=>{
           if(active.format===f)return
-          const updated={...active,format:f,face:f!=='LP',anchor:undefined}
+          const updated=fresh(a,f,current?.item||active)
           setActive(updated)
           view.current?.show(updated,'view')
         }},fmt(f)))),
         active.format==='LP'&&el('div',{className:'orientation',style:{'--part':+active.face}},...[false,true].map(face=>el('button',{key:String(face),'aria-pressed':face===active.face,onClick:()=>setActive({...active,face})},face?'Обложкой':'Корешком'))),
         el(Personal,{key:active.uid,item:current?.item||active,edit}),
         !current?el('button',{className:'primary',onClick:()=>commit({type:'add',item:active})},icon('plus'),'Добавить в коллекцию'):
-          current.item.format!==active.format?el('button',{className:'primary',onClick:()=>commit({type:'format',item:active})},'Заменить на '+fmt(active.format)):
+          current.item.format!==active.format?el('button',{className:'primary',onClick:()=>commit({type:'format',item:active})},'Заменить на '+({LP:'винил',CD:'CD','Кассета':'кассету'})[active.format]):
           active.face!==current.item.face?el('button',{className:'primary',onClick:()=>commit({type:'turn',item:active})},active.face?'Развернуть обложкой':'Поставить корешком'):
           el('button',{className:'primary',onClick:dismiss},'Вернуть на место'),
         el('div',{className:'actions'},
           el('button',{className:'secondary',onClick:()=>choose(active)},icon('move',17),current?'Переместить':'Выбрать место'),
-          current&&el('button',{className:'secondary',onClick:()=>commit({type:'remove',item:active}),'aria-label':'Удалить из коллекции',title:'Удалить из коллекции'},icon('trash',18)))))
+          current&&el(Remove,{key:active.uid,confirm:()=>commit({type:'remove',item:active})}))))
   }
-  return el('div',{className:'room'+(fallback?' fallback':'')+(moving?' moving':'')+(active?' inspecting':'')+(panel?' searching':'')+(visible[3*page+2]?.length?' extra':'')},
+  return el('div',{className:'room'+(fallback?' fallback':'')+(moving?' moving':'')+(active?' inspecting':'')+(panel?' searching':'')},
     el('svg',{className:'optics',width:0,height:0,'aria-hidden':true},
       el('filter',{id:'refract',x:'0%',y:'0%',width:'100%',height:'100%',colorInterpolationFilters:'sRGB'},
         el('feTurbulence',{type:'fractalNoise',baseFrequency:'.008 .021',numOctaves:1,seed:5,result:'flow'}),
         el('feDisplacementMap',{in:'SourceGraphic',in2:'flow',scale:9,xChannelSelector:'R',yChannelSelector:'G'}))),
+    moving&&drag.manual&&el('div',{className:'cancelArea',onPointerDown:dismiss}),
+    !panel&&!active&&el('header',null,el('span',{className:'wordmark'},'Runout'),
+      el('div',{className:'tools glass'},
+        el('span',{className:'quota'+(left<=3?' low':''),role:'status',title:'Осталось добавлений до полуночи'},
+          left?el(React.Fragment,null,el('span',null,'Осталось: '),left+' из '+dailyLimit):'Лимит на сегодня исчерпан'),
+        el('button',{className:'add',onClick:()=>moving?dismiss():search(),title:moving?'Отмена':'Поиск  ⌘ K','aria-label':moving?'Отмена':'Открыть поиск'},icon(moving?'close':'search',20)))),
     !panel&&!active&&el('nav',{className:'dock glass'},
-      el('button',{className:'add',onClick:()=>moving?dismiss():search(),title:moving?'Отмена':'Поиск  ⌘ K','aria-label':moving?'Отмена':'Открыть поиск'},icon(moving?'close':'search',20)),
       !moving&&el('button',{className:'library',onClick:()=>search('mine'),'aria-label':'Коллекция '+count,title:'Коллекция'},icon('list',19),el('b',null,count)),
-      !moving&&el('span',{className:'quota',role:'status',title:'Осталось добавлений до полуночи',
-        'aria-label':'Осталось добавлений сегодня: '+(dailyLimit-state.dailyCount)},icon('plus',14),el('span',null,'Осталось'),dailyLimit-state.dailyCount),
-      pages>1&&el('button',{'aria-label':'Предыдущие полки',disabled:!page,onClick:()=>go(page-1)},icon('left',16)),
-      pages>1&&el('select',{'aria-label':'Перейти к полкам',value:page,onChange:e=>go(+e.target.value)},...Array.from({length:pages},(_,i)=>el('option',{value:i,key:i},num(i*2+1)+' – '+num(i*2+2)))),
-      pages>1&&el('button',{'aria-label':'Следующие полки',disabled:page+1>=pages,onClick:()=>go(page+1)},icon('right',16)),
-      el('button',{className:'expand',onClick:()=>{announce(null);collection.apply({type:'expand'});setNote(null)},title:'Добавить две полки','aria-label':'Добавить две полки'},icon('shelf',19))),
+      moving&&drag.manual&&el('div',{className:'versions',style:{'--part':formats.indexOf(drag.item.format)}},...formats.map(f=>
+        el('button',{key:f,'aria-pressed':f===drag.item.format,onClick:()=>centerItem(f===drag.item.format?drag.item:fresh(catalog.get(drag.item.id),f,drag.item),drag.adding)},fmt(f)))),
+      pages>1&&el('button',{'aria-label':'Предыдущий шкаф',disabled:!page,onClick:()=>go(page-1)},icon('left',16)),
+      pages>1&&el('div',{className:'dots'},...Array.from({length:Math.min(pages,5)},(_,k)=>{
+        const i=k+clamp(page-2,0,Math.max(0,pages-5))
+        return el('button',{key:i,'aria-label':'Шкаф '+(i+1),'aria-current':page===i,onClick:()=>go(i)})
+      })),
+      pages>1&&el('button',{'aria-label':'Следующий шкаф',disabled:page+1>=pages,onClick:()=>go(page+1)},icon('right',16)),
+      !moving&&page===pages-1&&el('button',{className:'expand',onClick:expandCabinet,title:count>=threshold?'Открыть шкаф':'Следующий шкаф · '+count+' / '+threshold,'aria-label':'Добавить шкаф'},icon('plus',18))),
+    !moving&&!active&&!panel&&page===pages-1&&el('button',{className:'future',onClick:expandCabinet,'aria-label':count>=threshold?'Открыть следующий шкаф':'Новый шкаф · '+count+' из '+threshold},
+      el('span',null,el('i',{style:{width:Math.min(100,count*100/threshold)+'%'}})),el('small',null,count>=threshold?'Открыть':count+' / '+threshold)),
     panel&&list(),
-    el('main',{ref:viewport},el('div',{className:'stage'+(visible[3*page+2]?.length||drag&&drag.item.format!=='LP'?' withSmall':''),ref:stage},el('canvas',{ref:canvas}),...shelfControls)),
+    el('main',{ref:viewport,className:(page?'prev ':'')+(page+1<pages?'next':''),
+      onPointerDown:e=>{if(drag?.manual&&(e.target===e.currentTarget||e.target===stage.current||e.target===canvas.current))dismiss()}},
+      el('div',{className:'stage',ref:stage},el('canvas',{ref:canvas}),...shelfControls,
+        !moving&&!panel&&!active&&overflow.length>0&&el('button',{className:'drawer glass',onClick:()=>search('drawer')},'Ящик · '+overflow.length),
+        drag?.manual&&el('button',{className:'handle',ref:handle,'aria-label':'Перетащить носитель',onPointerDown:take,
+          style:fallback?{backgroundImage:'url("'+cover(catalog.get(drag.item.id))+'")'}:undefined}))),
     !moving&&!active&&!panel&&el(Peek,{ref:peek}),
-    moving&&el('div',{className:'notice movingNote'},drag.manual?'Выбери место '+(drag.item.format==='LP'?'на полке':'в секции'):drag.inside&&!valid?'Нет места':valid?label(valid.r):'Перенеси '+destination(drag.item)),
+    moving&&el('div',{className:'notice movingNote'},drag.manual?note?.text||(!allowed.length?'Нет места':drag.item.format==='LP'?'Перетащи на полку':'Перетащи на стол'):drag.inside&&!valid?'Нет места':valid?label(valid.r):'Перенеси '+destination(drag.item)),
     note&&!moving&&el('div',{className:'notice',style:active||panel?{zIndex:21,bottom:'3%'}:undefined,role:'status'},note.text,note.undo&&el('button',{onClick:note.undo},'Отменить')),
     (warning||fallback)&&el('div',{className:'warning',role:'alert'},warning?warnings[warning]+' Изменения только до перезагрузки.':'WebGL недоступен. Упрощённый вид.'),
     active&&detail())

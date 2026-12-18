@@ -14,6 +14,11 @@ function reviewFixture(kind){
     catalog.set(id,album)
     rows[i%2].push({...lp(i),id})
   }
+ }else if(kind==='desk'){
+   for(let i=0;i<36;i++){
+     const id='case-'+i;catalog.set(id,albums[i%20])
+     rows[2].push({...lp(i,true),format:i%2?'CD':'Кассета',id})
+   }
  }else if(kind==='20'){
    for(let i=0;i<18;i++){
      const face=[7,8,9,16,17].includes(i)

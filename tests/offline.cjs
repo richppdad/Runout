@@ -23,7 +23,7 @@ class Element{
  removeEventListener(){}
  showModal(){this.open=true}
  close(){this.open=false}
- getBoundingClientRect(){return {x:0,y:0,left:0,right:2060,top:0,width:2060,height:1120,bottom:1120}}
+ getBoundingClientRect(){return {x:0,y:0,left:0,right:2060,top:0,width:2060,height:1240,bottom:1240}}
  get all(){return [this,...this.children.flatMap(n=>n.all)]}
 }
 const doc=new Element('document');doc.nodeType=9
@@ -115,11 +115,17 @@ async function test(){
  assert.equal(snapshot().rows[1][0].face,false)
  await fire(all('hit')[1],'click',{detail:0,button:0})
  await click(by('Удалить из коллекции'))
+ assert.equal(snapshot().rows[1].length,1)
+ assert.ok(by('Точно удалить?'))
+ await new Promise(resolve=>setTimeout(resolve,3100))
+ assert.ok(by('Удалить из коллекции'))
+ await click(by('Удалить из коллекции'))
+ await click(by('Точно удалить?'))
  assert.equal(snapshot().rows[1].length,0)
  await click(all('notice')[0].children.find(c=>c.tagName==='BUTTON'))
  assert.equal(snapshot().rows[1].length,1)
- await click(all('expand')[0]);assert.equal(snapshot().page,1)
- await click(by('Предыдущие полки'));assert.equal(all('hit').length,4)
+ await click(all('expand')[0]);assert.equal(snapshot().page,0)
+ assert.equal(snapshot().unlockedShelves,1);assert.equal(all('hit').length,4)
  await click(all('add')[0]);await click(by('Показать каталог'))
  await move(all('preview')[4],250,700)
  assert.equal(snapshot().rows[1][1].id,'f9ac')

@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import {catalog,cover,material,width,headroom,pitch,smallY} from './collection.js'
+import {catalog,cover,material,width,headroom,pitch,smallY,deskDepth,deskAngle} from './collection.js'
 
 // Mesh transforms are in millimetres. Geometry, finishes and cover maps are
 // shared for the lifetime of the room, including across page changes.
@@ -124,14 +124,48 @@ export class Workshop {
       board(scene,y,false)
       this.plane(scene,this.walnut(j?'lower':'back'),0,y+headroom/2,-364,width,headroom)
     }
-    this.compact=this.group(scene)
-    vertical(this.compact,183,smallY+63.5)
-    board(this.compact,smallY,false)
-    this.plane(this.compact,this.walnut('lower'),0,smallY+77.5,-176,width,155)
-    this.compact.visible=false
+    // Soft occlusion across the niche joins. Wide shadow falloff hides the seam.
+    const joint=this.get('join',()=>new THREE.ShaderMaterial({
+      transparent:true,depthWrite:false,
+      vertexShader:'varying vec2 q; void main(){q=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+      fragmentShader:'varying vec2 q; void main(){float side=exp(-min(q.x,1.-q.x)*41.); float floorShade=exp(-q.y*13.); float top=exp((q.y-1.)*45.);gl_FragColor=vec4(.066,.029,.014,.45*side+.49*floorShade+.32*top);}'
+    }))
+    for(let j=0;j<2;j++)this.plane(scene,joint,0,headroom/2-j*pitch,-363.6,width,headroom)
+    const desk=this.group(scene,0,smallY,-364)
+    desk.rotation.x=deskAngle
+    const depth=deskDepth
+    this.box(desk,shade,0,-17,depth/2,1990,34,depth)
+    this.plane(desk,this.walnut('floor'),0,.04,depth/2,1990,depth).rotation.x=-Math.PI/2
+    this.plane(desk,trim,0,-17,depth+.2,1990,33.7)
+    this.box(desk,this.paint(0xae8058,.08),0,-1.2,depth,1989,2.4,1.4)
+    this.box(desk,accent,0,-3,depth,1989,1.6,1.1)
+    this.box(desk,shade,0,-33,depth,1989,2,1)
+    // Freestanding trestles below the overhanging top, independent of the cabinet.
+    for(const sign of [-1,1]){
+      for(const z of [-280,25]){
+        const top=smallY-(z+364)*Math.tan(deskAngle)-20
+        const length=top+742
+        this.box(scene,post,sign*887,top-length/2,z,71,length,76)
+        this.box(scene,accent,sign*854,top-length/2,z+38,2,length,1)
+        this.plane(scene,this.print('haze',true,.79),sign*887,-741,z+6,235,272).rotation.x=-Math.PI/2
+        this.plane(scene,this.print('occlusion',true,.95),sign*887,-740,z,124,130).rotation.x=-Math.PI/2
+      }
+    }
+    this.box(scene,trim,0,smallY-146,17,1710,60,56)
+    this.box(scene,this.paint(0x150c08,0,.48),0,smallY-146,46,1710,60,1)
   }
-  shadow(p,w,d){
-    const contact=this.plane(p,this.print('occlusion',true,.93),0,.34,0,Math.max(w*1.24,w+12),Math.min(d+72,319))
+  recess(body,index){
+    const fold=body.children.find(n=>n.userData.spine)
+    if(!fold)return
+    const normal=fold.userData.original??=fold.material
+    fold.material=index%13===9||index%23===4?this.get('ambient'+normal.uuid,()=>{
+      const m=normal.clone()
+      m.color.setHex(0xc8b7a8)
+      return m
+    }):normal
+  }
+  shadow(p,w,d,small=false){
+    const contact=this.plane(p,this.print('occlusion',true,.99),0,.34,0,Math.max(w*1.24,w+15),small?d*1.32:Math.min(d+87,319))
     contact.rotation.x=-Math.PI/2
     contact.renderOrder=1
     return contact
@@ -147,6 +181,14 @@ export class Workshop {
       this.ring(disc,this.print(a.id),0,0,.87,50,.072,96)
       this.ring(disc,this.paint(0x2c1912),0,0,.95,4,0)
       this.ring(disc,this.paint(0xeee2cc,.3,.4),0,0,.98,44,.99)
+      // A grazing highlight rotates independently of the printed centre.
+      const glint=this.get('grooves',()=>new THREE.ShaderMaterial({
+        transparent:true,depthWrite:false,
+        vertexShader:'varying vec2 p; void main(){p=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+        fragmentShader:'varying vec2 p; void main(){float glow=pow(abs(dot(normalize(p),vec2(.56,.82849))),28.);gl_FragColor=vec4(.91,.84,.73,.16*glow);}'
+      }))
+      g.userData.sheen=this.ring(disc,glint,0,0,.859,151,.34,160)
+      g.userData.edgeShadow=this.plane(g,this.print('haze',true,.68),136,0,1.01,43,295)
       g.userData.disc=disc
     }else{
       // Only the paper edges need a core. Each printed face owns its surface.
@@ -180,6 +222,8 @@ export class Workshop {
     if(detail){
       this.wheel(g,this.paint(0x807e7b,.8),5.5,0,.44,60,1.2,100)
       this.ring(g,this.print('cd'),5.5,0,1.08,60,.12,128)
+      this.ring(g,this.paint(0xc4c1bb,.51,.27),5.5,0,1.115,60,.12,128)
+      this.ring(g,this.print('glint',true,.15),5.5,0,1.14,59,.32,128)
       for(const r of [59,57,23,17,13,8])this.ring(g,rim,5.5,0,1.16,r,1-.5/r,96)
       this.ring(g,this.paint(0x333333,.6),5.5,0,1.27,8,0)
       for(let i=0;i<14;i++){
@@ -197,6 +241,10 @@ export class Workshop {
     for(const s of [-1,1]){
       this.box(lid,rim,64,61*s,0,128,1,1)
       this.box(lid,rim,64+s*63.5,0,0,1,123,1)
+      if(detail){
+        this.box(lid,rim,64,59.6*s,.26,125,.33,.63)
+        this.box(lid,rim,64+s*62,0,.26,.38,119,.63)
+      }
       for(const x of [18,109])this.box(lid,rim,x,59*s,-.86,12,3,.7)
     }
     g.userData.lid=lid
@@ -228,7 +276,7 @@ export class Workshop {
       }
       if(detail){
         for(const y of [-27,27]){
-          this.wheel(g,this.paint(0xa9a18d,.78),46*s,y,5.03,1.5,.5,16)
+          this.wheel(g,this.paint(0x706960,.22),46*s,y,5.03,1.5,.5,16)
           this.box(g,black,46*s,y,5.34,1.8,.26,.08)
           this.box(g,black,46*s,y,5.34,.26,1.8,.08)
         }
@@ -239,6 +287,12 @@ export class Workshop {
     this.plane(g,this.print('glint',true,.38),0,0,6.25,99,62)
     for(const x of [-1,1])this.box(g,this.paint(0x29180f),x*9,1.3,5.22,5,11,.05)
     if(detail){
+      this.plane(g,this.print('finish',true,.18),0,19.2,5.5,92,15)
+      for(const s of [-1,1]){
+        this.box(g,this.paint(0x635d50,.3),0,1.3+9.3*s,5.42,72,.36,.31)
+        this.box(g,this.paint(0x3a3129,.13),35.8*s,1.3,5.39,.52,18,.27)
+        this.ring(g,this.paint(0x403633),21.25*s,1.3,5.32,8.9,.89)
+      }
       for(let i=-5;i<=5;i++)this.box(g,hub,i*2,4,5.42,.18,i%5?1:2,.13)
       for(let i=-17;i<=17;i++)this.box(g,resin,i*1.68,-19.8,6.08,.31,1.2,.15)
       const m=this.get('name'+a.id,()=>{
