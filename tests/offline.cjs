@@ -1,13 +1,13 @@
 // Headless integration check of React events in the saved HTML. WebGL and DOM are mocked.
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm')
-const html=fs.readFileSync('Runout-05.html','utf8')
+const html=fs.readFileSync('Runout-Beta-1.html','utf8')
 class Element{
  constructor(tag,doc,ns='http://www.w3.org/1999/xhtml'){
    this.nodeType=1;this.nodeName=this.tagName=tag.toUpperCase();this.ownerDocument=doc;this.namespaceURI=ns;this.children=[];this.events={};this.style={setProperty(k,v){this[k]=v}};this.attributes={}
  }
  get options(){return this.children}
- get clientWidth(){return 2060}
- get scrollWidth(){return 2060}
+ get clientWidth(){return 3004}
+ get scrollWidth(){return 3004}
  matches(){return false}
  focus(){doc.activeElement=this}
  getContext(){return {fillText(){}}}
@@ -23,7 +23,7 @@ class Element{
  removeEventListener(){}
  showModal(){this.open=true}
  close(){this.open=false}
- getBoundingClientRect(){return {x:0,y:0,left:0,right:2060,top:0,width:2060,height:1240,bottom:1240}}
+ getBoundingClientRect(){return {x:0,y:0,left:0,right:3004,top:0,width:3004,height:1502,bottom:1502}}
  get all(){return [this,...this.children.flatMap(n=>n.all)]}
 }
 const doc=new Element('document');doc.nodeType=9
@@ -32,7 +32,7 @@ doc.createElementNS=(ns,t)=>new Element(t,doc,ns)
 doc.createTextNode=t=>Object.assign(new Element('#text',doc),{nodeType:3,nodeValue:t})
 doc.body=doc.createElement('body');doc.documentElement=doc.createElement('html')
 let root=doc.body.appendChild(doc.createElement('div'));doc.getElementById=()=>root
-const ctx={document:doc,navigator:{userAgent:'Node'},innerWidth:1440,innerHeight:900,HTMLIFrameElement:class{},Element,HTMLElement:Element,console,performance,setInterval,clearInterval,setTimeout,clearTimeout,queueMicrotask,addEventListener(){},removeEventListener(){}}
+const ctx={AbortController,fetch:()=>new Promise(()=>{}),document:doc,navigator:{userAgent:'Node'},innerWidth:1440,innerHeight:900,HTMLIFrameElement:class{},Element,HTMLElement:Element,console,performance,setInterval,clearInterval,setTimeout,clearTimeout,queueMicrotask,addEventListener(){},removeEventListener(){}}
 let dateOffset=0
 class Clock extends Date{
  constructor(...args){super(...(args.length?args:[Date.now()+dateOffset]))}
@@ -98,7 +98,7 @@ async function test(){
    assert.equal(all('insert').length,1)
    events.pointerup({...data,clientX:x,clientY:y});await settle();waitFrame()
  }
- await move(all('hit')[1],474,720)
+ await move(all('hit')[1],554,720)
  assert.equal(snapshot().rows[1].length,1)
  await move(all('hit')[3],1600,1010)
  assert.equal(snapshot().rows[2][1].format,'Кассета')
@@ -113,9 +113,9 @@ async function test(){
  // A displayed cover must become a spine on manual move without consuming the quota.
  const beforeMove=snapshot()
  await click(all('actions')[0].children[0])
- await fire(all('zone manual')[1],'pointermove',{...data,clientX:474,clientY:720})
+ await fire(all('zone manual')[1],'pointermove',{...data,clientX:554,clientY:720})
  assert.equal(all('ghost-slot').length,1)
- await fire(all('zone over manual')[0],'click',{...data,detail:1,clientX:474,clientY:720})
+ await fire(all('zone over manual')[0],'click',{...data,detail:1,clientX:554,clientY:720})
  assert.equal(snapshot().rows[1][0].face,false)
  assert.equal(snapshot().rows[1][0].uid,beforeMove.rows[1][0].uid)
  assert.equal(snapshot().dailyCount,beforeMove.dailyCount)
@@ -134,13 +134,13 @@ async function test(){
  await click(all('expand')[0]);assert.equal(snapshot().page,0)
  assert.equal(snapshot().unlockedShelves,1);assert.equal(all('hit').length,4)
  await click(all('add')[0]);await click(by('Показать каталог'))
- await move(all('preview')[4],250,700)
+ await move(all('preview')[4],650,700)
  assert.equal(snapshot().rows[1][1].id,'f9ac')
  await click(all('add')[0]);await click(by('Показать каталог'))
  await click(all('text')[6])
  await click(all('orientation')[0].children[1])
  await click(all('actions')[0].children[0])
- await fire(all('zone manual')[0],'click',{button:0,detail:1,clientX:475,clientY:210})
+ await fire(all('zone manual')[0],'click',{button:0,detail:1,clientX:555,clientY:210})
  assert.equal(all('hit').length,6)
  assert.equal(snapshot().rows[0].at(-1).face,false)
  await fire(all('hit')[0],'click',{detail:0,button:0})
@@ -162,7 +162,7 @@ async function test(){
  await catalog()
  await click(all('result')[12].children[2])
  assert.equal(snapshot().rows.flat().length,10)
- await move(all('preview')[12],250,700)
+ await move(all('preview')[12],650,700)
  assert.equal(snapshot().rows.flat().length,10)
  await catalog()
  await click(all('text')[12])

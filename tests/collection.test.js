@@ -2,7 +2,7 @@ import {sample} from './fixtures.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {albums} from '../src/albums.js'
-import {initial,empty,automatic,place,used,layout,smallRow,insertion,key,load,save,span,fresh,without,matches,locate} from '../src/collection.js'
+import {deskDepth,initial,empty,automatic,place,used,layout,smallRow,insertion,key,load,save,span,fresh,without,matches,locate} from '../src/collection.js'
 import {spring} from '../src/Scene.js'
 function check(rows,n){
   assert.equal(rows.flat().length,n)
@@ -16,7 +16,7 @@ function check(rows,n){
       assert.equal(new Set(onTable.map(s=>s.item.slot)).size,onTable.length)
       for(const slot of onTable){
         assert.ok(Math.abs(slot.x)+slot.w/2<995)
-        assert.ok(slot.along-slot.h/2>0&&slot.along+slot.h/2<460)
+        assert.ok(slot.along-slot.h/2>0&&slot.along+slot.h/2<deskDepth)
       }
       continue
     }

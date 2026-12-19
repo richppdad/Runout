@@ -1,12 +1,13 @@
+import {rack,desk} from './Dimensions.js'
 import {albums} from './albums.js'
 
 export const catalog = new Map(albums.map(a=>[a.id,a]))
-const resource=path=>typeof __RUNOUT_ASSETS__==='undefined'?'./'+path:__RUNOUT_ASSETS__[path]
+export const resource=path=>typeof __RUNOUT_ASSETS__==='undefined'?'./'+path:__RUNOUT_ASSETS__[path]
 export const cover = a => resource('covers/'+a.id+'.jpg')
 export const material = file => resource('materials/'+file+'.webp')
 export const sizes = {LP:[315,315,3],CD:[142,125,10.4],'Кассета':[100.4,63.1,12]}
 export const formats = Object.keys(sizes)
-export const width=1960, span=1912, pitch=405, headroom=377, smallY=-490
+export const width=rack.width, span=width-48, pitch=rack.pitch, headroom=rack.clearance, smallY=desk.height
 export const empty=()=>[[],[],[]]
 export const key='runout.collection.5'
 export const smallRow=r=>r%3===2
@@ -27,9 +28,9 @@ function seed(id){
   n=Math.imul(n^(n>>>16),0x7feb352d)
   return ((n^(n>>>15))>>>0)/4294967296
 }
-export const deskSize=30, columns=10, deskDepth=460, deskAngle=.225
-export const columnX=slot=>(slot%columns-4.5)*188
-export const alongDesk=slot=>deskDepth/2+(1-Math.floor(slot/columns))*146
+export const deskSize=desk.columns*desk.rows, columns=desk.columns, deskDepth=desk.depth, deskAngle=desk.angle
+export const columnX=slot=>(slot%columns-(columns-1)/2)*desk.cell
+export const alongDesk=slot=>desk.centre+(1-Math.floor(slot/columns))*desk.step
 const goals=[15,35,60,100,150]
 export const goal=n=>goals[n-1]??150+50*(n-goals.length)
 const total=rows=>rows.reduce((n,row)=>n+row.length,0)
@@ -56,7 +57,7 @@ function seat(row){
 export function layout(row){
   if(row[0]&&row[0].format!=='LP')return row.slice(0,deskSize).map((item,index)=>{
     const [w,h,d]=sizes[item.format],slot=item.slot??index
-    return {item,index,w,h,d,x:columnX(slot),along:alongDesk(slot),shift:0,small:true,step:188}
+    return {item,index,w,h,d,x:columnX(slot),along:alongDesk(slot),shift:0,small:true,step:desk.cell}
   })
   // Set the bottom edge against the board. The next spine leans until the
   // upper edge reaches its neighbour, accounting for the projected thickness.

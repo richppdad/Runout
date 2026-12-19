@@ -53,7 +53,7 @@ test('shelf contact, projected hit areas and edge clearance in a 1000 LP collect
      body.position.set(x,y,z)
      const b=bounds(body)
      assert.ok(b.min.x>=-width/2&&b.max.x<=width/2)
-     assert.ok(b.min.y>=0&&b.min.y<.04&&b.max.y<377)
+     assert.ok(b.min.y>=0&&b.min.y<.04&&b.max.y<318)
      assert.ok(b.min.z>-364&&b.max.z<0)
      if(prev)assert.ok(clear(prev,body),'overlap '+slot.index)
      else assert.ok(b.min.x< -width/2+1)
@@ -68,7 +68,6 @@ test('shelf contact, projected hit areas and edge clearance in a 1000 LP collect
 test('only one pair and its tabletop resident and cache reused on page switch',()=>{
   const m=kit(), rows=sample(1000)
   const v={removeItem:RoomView.prototype.removeItem,models:m,scene:new THREE.Scene(),items:new Map(),wake(){}}
-  m.cabinet(v.scene)
   const n=v.scene.children.length
   for(let page=0;page<rows.length/3;page++){
     RoomView.prototype.populate.call(v,rows,page,null,null)
@@ -92,7 +91,7 @@ test('animated insertion maintains clearance from the frame and adjacent media',
   for(let ms=1;ms<800;ms+=12){
     v.draw(ms)
     const b=bounds(v.items.get(item.uid).body)
-    assert.ok(b.max.y<377&&b.min.y>=0&&b.min.z>-364)
+    assert.ok(b.max.y<318&&b.min.y>=0&&b.min.z>-364)
     for(const [id,n] of v.items){
       if(id!==item.uid)assert.ok(clear(n.body,v.items.get(item.uid).body))
     }

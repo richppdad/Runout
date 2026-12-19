@@ -75,3 +75,5 @@ https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/e0/14/c8/e014c80a-425b-e01a
 ## Мебель
 
 [Black Walnut Veneer 01](https://polyhaven.com/a/black_walnut_veneer_01) · Jenelle van Heerden · Poly Haven · CC0. Локальные производные карт цвета, нормалей OpenGL и шероховатости из набора 4K. Для панелей подобраны отдельные участки шпона, оттенки и градиенты рассеянного света.
+
+В Beta 1 карты ореха находятся в исходной сцене Blender. Материал стены Warm Greige Lime Plaster создан процедурно в Blender без внешних изображений. Визуализация комнаты для браузера использует рассчитанный в Cycles атлас.

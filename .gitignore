@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 dist/
 work/
 outputs/
@@ -11,3 +11,6 @@ outputs/
 .npmrc
 coverage/
 review.html
+
+__pycache__/
+*.blend1

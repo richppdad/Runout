@@ -10,7 +10,7 @@ export function slide(stage,view,direction){
   const layer=stage.parentElement
   old.className='outgoing'
   const width=stage.clientWidth
-  Object.assign(old.style,{left:stage.offsetLeft+'px',top:stage.offsetTop+'px',width:width+'px',height:stage.clientHeight+'px'})
+  Object.assign(old.style,{left:stage.offsetLeft+'px',top:(stage.offsetTop+view.canvas.offsetTop)+'px',width:width+'px',height:view.canvas.clientHeight+'px',maskImage:getComputedStyle(view.canvas).maskImage})
   layer.appendChild(old)
   const travel=direction*width
   const out=old.animate([{transform:'translate3d(0,0,0)'},{transform:'translate3d('+(-travel)+'px,0,0)'}],{duration:360,easing})

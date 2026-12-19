@@ -4,9 +4,9 @@ import {readFileSync,writeFileSync,readdirSync} from 'node:fs'
 const read=file=>readFileSync(file,'utf8')
 const inline=(file,mime)=>'data:'+mime+';base64,'+readFileSync(file).toString('base64')
 const assets={}
-for(const [dir,mime] of [['covers','image/jpeg'],['materials','image/webp']]){
+for(const [dir,mime] of [['covers','image/jpeg'],['materials','image/webp'],['environment','model/gltf-binary']]){
   for(const f of readdirSync('public/'+dir).sort()){
-    if(!/\.(jpg|webp)$/.test(f))continue
+    if(!/\.(jpg|webp|glb)$/.test(f))continue
     assets[dir+'/'+f]=inline('public/'+dir+'/'+f,mime)
   }
 }
@@ -35,5 +35,5 @@ const entry='<script type="module" src="/src/main.js"></script>'
 if(template.split(entry).length!==2||!app.includes('__RUNOUT_ASSETS__'))throw Error('Missing entry or asset resolver')
 const html=template.replace('</head>',()=>'<style>'+css+'</style></head>').replace(entry,()=>js)
   .replace('</body>',()=>'<template id="licenses">'+notices.replaceAll('&','&amp;').replaceAll('<','&lt;')+'</template></body>')
-writeFileSync('Runout-05.html',html)
-console.log('Runout-05.html · '+Object.keys(assets).length+' embedded covers and materials')
+writeFileSync('Runout-Beta-1.html',html)
+console.log('Runout-Beta-1.html · '+Object.keys(assets).length+' embedded covers and materials')

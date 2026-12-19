@@ -1,13 +1,15 @@
 import * as THREE from 'three'
+import {frame,rack,desk} from './Dimensions.js'
+import {environment,release} from './Environment.js'
 import {Workshop} from './Models.js'
-import {layout,pitch,clamp,sizes,smallY,deskAngle,alongDesk,columnX,deskSize} from './collection.js'
+import {layout,pitch,clamp,sizes,smallY,deskAngle,alongDesk,columnX} from './collection.js'
 
-export const W=2060,H=1240,base=455,eye=190
-export const frontZ=5240
+export const {width:W,height:H,eye,distance:frontZ}=frame
+export const base=eye+H/2-frame.offset
 export const planeFactor=frontZ/(frontZ+42)
 export function camera(){
   const fov=360/Math.PI*Math.atan(H/(2*frontZ))
-  const cam=new THREE.PerspectiveCamera(fov,W/H,2600,6350)
+  const cam=new THREE.PerspectiveCamera(fov,W/H,2600,7900)
   cam.position.set(0,eye,frontZ)
   cam.setViewOffset(W,H,0,eye+H/2-base,W,H)
   cam.updateMatrixWorld()
@@ -20,22 +22,16 @@ export function lightScene(display=false){
   const fill=new THREE.DirectionalLight(0xfff2e1,display?.62:.33)
   fill.position.set(6,0,4)
   scene.add(new THREE.HemisphereLight(0xfff5e7,0xf0c6aa,display?1.56:1.22),keyLight,fill)
-  if(!display){
-    // Intensities are scaled for the inverse square law in millimetres.
-    for(const y of [pitch-78,-78]){
-      const light=new THREE.PointLight(0xffc380,36500,1040,2)
-      light.position.set(-78,y,-187)
-      scene.add(light)
-    }
-  }
+  // The two broad sources shade only the dynamic media. The furniture
+  // already contains the Cycles light transport in its unique UV set.
   return scene
 }
 // The same table plane drives geometry, ray intersection and DOM targets.
 const sin=Math.sin(deskAngle),cos=Math.cos(deskAngle)
 export function tablePoint(x,along,lift=0){
-  return {x,y:smallY-along*sin+lift*cos,z:-364+along*cos+lift*sin}
+  return {x,y:smallY-along*sin+lift*cos,z:rack.back+along*cos+lift*sin}
 }
-function project({x,y,z}){
+export function project({x,y,z}){
   const k=frontZ/(frontZ-z)
   return {x:x*k,y:base-eye+(eye-y)*k}
 }
@@ -49,8 +45,8 @@ export function tableRect(slot,w=182,h=140,lift=0){
 }
 export function tablePolygon(slot){
   const whole=slot===undefined
-  const x=whole?0:columnX(slot),z=whole?230:alongDesk(slot)
-  const w=whole?940:92,h=whole?220:71
+  const x=whole?0:columnX(slot),z=whole?desk.depth/2:alongDesk(slot)
+  const w=whole?1036:desk.cell/2-2,h=whole?desk.depth/2-3:desk.step/2-4
   const points=[[-w,-h],[w,-h],[w,h],[-w,h]].map(([dx,dz])=>{
     const p=project(tablePoint(x+dx,z+dz))
     return (50+100*p.x/W)+'% '+(100*p.y/H)+'%'
@@ -59,24 +55,34 @@ export function tablePolygon(slot){
 }
 export function tableSlot(x,y){
   const k=(y-base+eye)/frontZ
-  const along=(k*(frontZ+364)-eye+smallY)/(sin+k*cos)
-  const local=x*(frontZ+364-along*cos)/frontZ
-  if(Math.abs(local)>940||along<10||along>450)return -1
-  return clamp(Math.floor((450-along)/146),0,deskSize/10-1)*10+Math.floor((local+940)/188)
+  const along=(k*(frontZ-rack.back)-eye+smallY)/(sin+k*cos)
+  const local=x*(frontZ-rack.back-along*cos)/frontZ
+  if(Math.abs(local)>1036||along<3||along>desk.depth-3)return -1
+  const col=clamp(Math.floor(local/desk.cell+desk.columns/2),0,desk.columns-1)
+  const row=clamp(Math.round((alongDesk(0)-along)/desk.step),0,desk.rows-1)
+  return row*desk.columns+col
 }
 export function rest(slot){
   const {item,x,shift,h,w,d,small,inset}=slot
   if(small)return {...tablePoint(x,slot.along,d/2),angle:0,tilt:deskAngle-Math.PI/2}
   const angle=Math.asin(shift/h)
-  const tilt=item.face?-.087:0
+  const tilt=item.face?-.42:0
   const halfH=(h*Math.cos(angle)*Math.cos(tilt)+w*Math.sin(angle)+d*Math.abs(Math.sin(tilt)))/2
   // Face-out sleeves rest with the top edge against the back panel.
-  const z=!item.face?-inset-d/2:-364+(d*Math.cos(tilt)-h*Math.sin(tilt))/2+.14
+  const z=!item.face?-inset-d/2:rack.back+(d*Math.cos(tilt)-h*Math.sin(tilt))/2+.14
   return {x:x-shift/2,y:halfH+.024,z,angle,tilt}
 }
 export function hit(slot,j,cells=[]){
   const dst=rest(slot), {small,shift,h,step}=slot
   if(small)return tableRect(slot.item.slot??slot.index,slot.w+8,h+6,slot.d)
+  if(slot.item.face){
+    const edge=side=>project({x:slot.w/2,
+      y:dst.y-j*pitch+side*h/2*Math.cos(dst.tilt)-slot.d/2*Math.sin(dst.tilt),
+      z:dst.z+side*h/2*Math.sin(dst.tilt)+slot.d/2*Math.cos(dst.tilt)})
+    const a=edge(1),b=edge(-1)
+    const x=project(dst).x
+    return {left:50+100*(x-b.x)/W,width:200*b.x/W,top:100*a.y/H,height:100*(b.y-a.y)/H}
+  }
   const factor=frontZ/(frontZ-dst.z-slot.d/2)
   const mid=base-eye+(eye+pitch*j-dst.y)*factor
   const height=h*Math.cos(dst.angle)*factor
@@ -119,7 +125,7 @@ export function pose(model,item,t,tilt=0,vertical=0){
   model.rotation.z=-.019*tilt
 }
 export class RoomView{
-  constructor(canvas,renderer){
+  constructor(canvas,renderer,onFailure){
     this.renderer=renderer||new THREE.WebGLRenderer({canvas,antialias:true,alpha:true,powerPreference:'low-power'})
     this.renderer.setClearColor(0x000000,0)
     this.renderer.autoClear=false
@@ -130,7 +136,25 @@ export class RoomView{
     this.ortho=new THREE.OrthographicCamera(-W/2,W/2,H/2,-H/2,1,3000)
     this.ortho.position.z=1600
     this.models=new Workshop(()=>this.wake())
-    this.models.cabinet(this.scene)
+    this.abort=new AbortController()
+    this.ready=environment(this.renderer,this.abort.signal).then(root=>{
+      if(this.disposed){release(root);return}
+      this.room=root
+      // The two speakers are optional modules. Their floor contacts follow
+      // visibility and transforms, leaving the baked floor clean.
+      for(const [side,sign] of [['L',-1],['R',1]]){
+        const speaker=root.getObjectByName('Speaker-'+side)
+        const pad=this.models.shadow(speaker,155,292)
+        pad.scale.multiplyScalar(.001)
+        pad.position.set(1.216*sign,-.8117,.1)
+      }
+      this.scene.add(root)
+      this.wake()
+    }).catch(error=>{
+      if(this.disposed)return
+      console.error('Runout R10.2',error)
+      onFailure?.()
+    })
     this.items=new Map()
     this.time=0
     this.reduce=matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -139,6 +163,13 @@ export class RoomView{
     this.motion.addEventListener?.('change',this.onMotion)
     this.resize=new ResizeObserver(()=>{
       const rect=canvas.getBoundingClientRect()
+      // Expand only the margins on tall screens. The 2:1 stage remains the
+      // interaction coordinate system with exactly the Blender projection.
+      const bleed=rect.width?Math.max(0,(W*rect.height/rect.width-H)/2):0
+      this.camera.setViewOffset(W,H,0,frame.offset-bleed,W,H+2*bleed)
+      this.ortho.top=H/2+bleed
+      this.ortho.bottom=-this.ortho.top
+      this.ortho.updateProjectionMatrix()
       const dpr=Math.min(devicePixelRatio||1,2,3200/Math.max(rect.width,1))
       this.renderer.setSize(Math.max(1,Math.round(rect.width*dpr)),Math.max(1,Math.round(rect.height*dpr)),false)
       this.wake()
@@ -263,7 +294,7 @@ export class RoomView{
       const worldZ=n.small?n.dest.z+pull*sin+travel*80:n.dest.z+pull+travel*(n.needsRoom?reach:Math.min(63,reach))
       // Seating is a translation along the sleeve depth. Finish the lift
       // before touching the inclined neighbours, including in reduced motion.
-      const lift=n.small?pull*cos+travel*52:n.face?travel*12:n.needsRoom?12*smooth(clamp((travel-.75)/.25,0,1)):0
+      const lift=n.small?pull*cos+travel*52:n.face?travel*12:n.needsRoom?2*smooth(clamp((travel-.77)/.23,0,1)):0
       const floorY=n.small?smallY:-n.row*pitch
       const seat=floorY+(n.h*Math.cos(n.angle)+3*Math.sin(n.angle))/2+.024
       n.body.position.set(n.x,(n.face?n.dest.y:seat)+lift,worldZ)
@@ -283,7 +314,7 @@ export class RoomView{
         n.shade.visible=n.arrival>.6
       }
       const gap=n.face?0:Math.sin(n.angle)*n.h/2
-      if(!n.small)n.shadow.position.set(n.x+gap,.33+floorY,n.dest.z+pull*.35)
+      if(!n.small)n.shadow.position.set(n.x+gap,.33+floorY,n.dest.z+pull*.35+(n.face?-n.h*Math.sin(n.dest.tilt)/2:0))
       // Dense rows hide the two 315 mm sides, but reveal them as soon as
       // a sleeve comes forward or one of its neighbours leaves.
       const compact=n.interior&&n.arrival===1&&n.glide===1&&!pull&&(!this.hot||!n.neighbours.includes(this.hot))
@@ -294,6 +325,7 @@ export class RoomView{
     const r=this.renderer
     r.clear()
     r.render(this.scene,this.camera)
+    if(this.room&&!this.canvas.dataset.ready)this.canvas.dataset.ready="true"
     const f=this.fore
     if(f){
       const view=f.kind==='view', [w,h]=sizes[f.item.format]
@@ -307,8 +339,8 @@ export class RoomView{
       const tilt=this.reduce?0:spring(f.tilt,view?clamp(f.target.x/900,-.85,.85):clamp(-f.x.v/3800,-.38,.38),dt)
       const up=this.reduce?0:spring(f.up,view?clamp(-f.target.y/800,-.6,.6):clamp(f.y.v/4000,-.25,.25),dt)
       const lp=f.item.format==='LP',cd=f.item.format==='CD'
-      const scale=view?Math.min(635/h,(mobile?1570:965)/w/(lp?1.58:cd?2:1.1)):
-        f.spine?1.08:Math.min(305/w,282/h)
+      const scale=view?Math.min((mobile?892:805)/h,(mobile?1940:1250)/w/(lp?1.58:cd?2:1.1)):
+        f.spine?1.1:Math.min(348/w,305/h)
       const open=view?smooth(clamp((f.t-.28)/.72,0,1)):0
       f.g.scale.setScalar(scale*(.38+t*.62))
       f.g.position.set(x+(lp?-82:cd?55:0)*scale*open,y,0)
@@ -331,7 +363,10 @@ export class RoomView{
     this.disposed=true
     this.motion.removeEventListener?.('change',this.onMotion)
     this.resize.disconnect()
+    delete this.canvas.dataset.ready
     if(this.frame)cancelAnimationFrame(this.frame)
+    this.abort.abort()
+    if(this.room)release(this.room)
     this.models.dispose()
     this.renderer.dispose()
   }

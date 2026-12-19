@@ -1,7 +1,6 @@
-import {fitRoom} from './Joinery.js'
 import {buildTape} from './Cassette.js'
 import * as THREE from 'three'
-import {catalog,cover,material,width,pitch} from './collection.js'
+import {catalog,cover,material} from './collection.js'
 
 // Mesh transforms are in millimetres. Geometry, finishes and cover maps are
 // shared for the lifetime of the room, including across page changes.
@@ -81,51 +80,6 @@ export class Workshop {
   wheel(p,m,x,y,z,r,d,steps=48){
     const g=this.get('cylinder'+steps,()=>new THREE.CylinderGeometry(1,1,1,steps).rotateX(Math.PI/2))
     return this.mesh(p,g,m,x,y,z,r,r,d)
-  }
-  walnut(name,vertical=false){
-    return this.get('walnut:'+name,()=>{
-      const detail=(type)=>this.get(type+String(vertical),()=>{
-        const t=this.fetchMap(material(type))
-        t.wrapS=t.wrapT=THREE.RepeatWrapping
-        t.anisotropy=4
-        t.repeat.set(2.08,.4)
-        if(vertical)t.rotation=Math.PI/2
-        return t
-      })
-      return new THREE.MeshPhysicalMaterial({map:this.texture(name),specularIntensity:.22,
-        normalMap:detail('grainnormal'),normalScale:new THREE.Vector2(.4,.4),
-        roughnessMap:detail('grainrough'),roughness:.88,metalness:0})
-    })
-  }
-  cabinet(scene){
-    const trim=this.walnut('rail'), side=this.walnut('side',true), post=this.walnut('post',true)
-    const shade=this.paint(0x20140f), accent=this.paint(0x956341,.02)
-    const vertical=(parent,h,y)=>{
-      for(const s of [-1,1]){
-        this.box(parent,post,s*(width/2+13),y,-178,26,h,372)
-        const wall=this.plane(parent,side,s*(width/2-.12),y,-178,372,h)
-        wall.rotation.y=-s*Math.PI/2
-        if(s<0)wall.scale.x*=-1
-        this.box(parent,accent,s*(width/2+1),y,8.45,1.65,h,.8)
-        this.box(parent,shade,s*(width/2+25),y,8,1.6,h,.8)
-      }
-    }
-    const board=(parent,y,top)=>{
-      this.box(parent,shade,0,y-14,-178,width,28,372)
-      this.plane(parent,trim,0,y-14,8.3,width,27.6)
-      this.box(parent,this.paint(0xad7850,.06),0,y-.52,8.15,width,.8,.84)
-      this.box(parent,accent,0,y-1.3,8.55,width,1.6,1.2)
-      this.box(parent,this.paint(0x170f0d),0,y-26.7,8.65,width,2.1,1.4)
-      if(!top)this.plane(parent,this.walnut('floor'),0,y+.01,-178,width,372).rotation.x=-Math.PI/2
-      this.plane(parent,this.walnut('soffit'),0,y-28.1,-178,width,372).rotation.x=Math.PI/2
-    }
-    vertical(scene,pitch*2+28,-14)
-    board(scene,pitch,true)
-    for(let j=0;j<2;j++){
-      const y=-pitch*j
-      board(scene,y,false)
-    }
-    fitRoom(this,scene)
   }
   recess(body,index){
     const fold=body.children.find(n=>n.userData.spine)
@@ -234,7 +188,10 @@ export class Workshop {
     const a=catalog.get(item.id),g=this.group()
     if(item.format==='LP'){
       this.sleeve(g,a,detail)
-      if(!detail&&!item.face){
+      if(!detail&&item.face){
+        for(const mesh of g.children)if(mesh.material.map?.name===a.id)
+          mesh.material=this.get('display:'+a.id,()=>new THREE.MeshBasicMaterial({map:this.texture(a.id),color:0xc2a78b}))
+      }else if(!detail){
         g.rotation.y=-Math.PI/2
         // Indirect light on the outermost side is lower than on the exposed fold.
         for(const mesh of g.children)if(mesh.material.map?.name===a.id){

@@ -1,6 +1,6 @@
 import React from 'react'
 import {albums} from './albums.js'
-import {createCollection,dailyLimit,noteLimit,words,catalog,clamp,cover,formats,fresh,insertion,layout,load,locate,matches,pageCount,save,localDay,span,used,pageOf,smallRow,footprint,deskSize,goal} from './collection.js'
+import {pitch,headroom,width,createCollection,dailyLimit,noteLimit,words,catalog,clamp,cover,formats,fresh,insertion,layout,load,locate,matches,pageCount,save,localDay,span,used,pageOf,smallRow,footprint,deskSize,goal} from './collection.js'
 import {RoomView,W,H,base,hit,planeFactor,frontZ,tableSlot,tablePolygon} from './Scene.js'
 
 import {slide,clickSound,useCabinetSwipe} from './navigation.js'
@@ -259,10 +259,10 @@ export function Room({storage}){
     const screenY=H/2-p.y
     const compact=item.format!=='LP'
     const j=compact?2:screenY>base+14?1:0
-    const row=page*3+j,floor=base+j*405
+    const row=page*3+j,floor=base+j*pitch
     let cursor=compact?tableSlot(p.x,screenY):p.x/planeFactor
     const inside=x>=box.left&&x<=box.right&&y>=box.top&&y<=box.bottom&&
-      (compact?cursor>=0:Math.abs(p.x)<976&&screenY>=floor-377&&screenY<=floor)
+      (compact?cursor>=0:Math.abs(p.x)<=width/2&&screenY>=floor-headroom&&screenY<=floor)
     if(inside&&!item.face){
       // Invert the same sloped projection used for each pointer target.
       const rowCells=layout(rows[row].filter(i=>i.uid!==item.uid))
@@ -343,7 +343,7 @@ export function Room({storage}){
     commit({type:adding?'add':'move',item:t.item,r:t.row,x:t.x})
   }
   useLayoutEffect(()=>{
-    try{view.current=new RoomView(canvas.current)}
+    try{view.current=new RoomView(canvas.current,null,()=>setFallback(true))}
     catch(error){console.warn('WebGL unavailable',error);setFallback(true)}
     return ()=>{
       cancelReveal();clearTimeout(timer.current);clearTimeout(pending.current?.delay)
@@ -357,7 +357,7 @@ export function Room({storage}){
       v.scrollLeft=scroll.current
       scroll.current=null
     }else if(active||!rows.slice(page*3,page*3+3).some(row=>row.length))center()
-    else v.scrollLeft=0
+    else v.scrollLeft=stage.current.clientWidth*(.5-width/2/W)-v.clientWidth*.08
     if(active||!count){
       window.addEventListener('resize',center)
       return ()=>window.removeEventListener('resize',center)
@@ -496,7 +496,7 @@ export function Room({storage}){
     const ghost=valid?.r===r&&cells[valid.at]
     const ghostBox=ghost&&hit(ghost,j,cells)
     const dense=!fallback&&!compact&&cells.length>64&&cells.every(c=>!c.item.face)
-    const start=100*(compact?base+443:base+405*j-377)/H
+    const start=100*(base+pitch*j-headroom)/H
     return el('section',{key:r,className:'shelf','aria-label':label(r)},
       !count&&j===0&&!moving&&el('button',{className:'ghost',onClick:()=>search(),'aria-label':'Добавь первый альбом'},
         el('span',{className:'ghostLP'}),el('span',{className:'paper'},el('b',null,icon('plus',24)),el('strong',null,'Добавь первый альбом'))),
@@ -543,7 +543,7 @@ export function Room({storage}){
         }},!ghost.item.face&&el('i',{className:'ghost-slot'})),
       moving&&allowed.includes(j)&&el('button',{className:'zone'+(drag.row===r?' over':'')+(manual?' manual':''),
         'aria-label':compact?'Положить на стол':'Поставить на полку '+(j+1),
-        style:compact?{inset:0,width:'100%',height:'100%',clipPath:tablePolygon()}: {top:start+'%',height:377/H*100+'%'},
+        style:compact?{inset:0,width:'100%',height:'100%',clipPath:tablePolygon()}: {left:(50-width*50/W)+'%',width:width/W*100+'%',top:start+'%',height:headroom/H*100+'%'},
         onPointerMove:previewSlot,onPointerLeave:()=>{
           if(!pending.current&&manual&&valid?.r===r)setDrag({...drag,plan:null,row:null})
         },
@@ -614,11 +614,6 @@ export function Room({storage}){
           current&&el(Remove,{key:active.uid,confirm:()=>commit({type:'remove',item:active})}))))
   }
   return el('div',{className:'room'+(fallback?' fallback':'')+(moving?' moving':'')+(active?' inspecting':'')+(panel?' searching':'')},
-    el('div',{className:'surround','aria-hidden':true},
-      el('div',{className:'skirting'}),
-      el('div',{className:'parquet'},...Array.from({length:15},(_,i)=>el('i',{key:i,style:{'--i':i}}))),
-      ...['west','east'].map(side=>el('div',{className:'bay '+side,key:side},
-        el('div',{className:'sconce'},el('i'))))),
     el('svg',{className:'optics',width:0,height:0,'aria-hidden':true},
       el('filter',{id:'refract',x:'0%',y:'0%',width:'100%',height:'100%',colorInterpolationFilters:'sRGB'},
         el('feTurbulence',{type:'fractalNoise',baseFrequency:'.008 .021',numOctaves:1,seed:5,result:'flow'}),
