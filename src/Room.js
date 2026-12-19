@@ -84,9 +84,41 @@ function Personal({item,edit}){
 // Keep pointer feedback out of the shelf and catalog render path.
 const Peek=React.forwardRef(function Peek(_,ref){
   const [tip,setTip]=useState(null)
-  React.useImperativeHandle(ref,()=>setTip,[])
-  return tip&&el('div',{className:'tip',style:{left:clamp(tip.x+(tip.x>innerWidth*.64?-99:99),83,innerWidth-83),top:clamp(tip.y-64,22,innerHeight-174)}},
-      el('img',{src:cover(catalog.get(tip.item.id)),alt:''}),el('strong',null,catalog.get(tip.item.id).title),el('span',null,catalog.get(tip.item.id).artist))
+  const box=useRef(null),anchor=useRef(null)
+  // Keep one cover and caption mounted through short gaps between spines.
+  React.useImperativeHandle(ref,()=>next=>{
+    setTip(prev=>next||(prev&&{...prev,leaving:true}))
+  },[])
+  useEffect(()=>{
+    if(!tip?.leaving)return
+    const timer=setTimeout(()=>setTip(current=>current===tip?null:current),200)
+    return ()=>clearTimeout(timer)
+  },[tip])
+  function place(){
+    const node=box.current,point=anchor.current
+    if(!node||!point||point.leaving)return
+    const {width,height}=node.getBoundingClientRect()
+    const gap=point.item.face?12+Math.min(innerWidth,innerHeight*2)*.052:14
+    // Keep the same side for neighbouring spines regardless of title length.
+    const flip=point.x>clamp(innerWidth-385,innerWidth*.5,innerWidth*.71)
+    const x=flip?point.x-gap-width:point.x+gap
+    node.style.left=clamp(x,10,Math.max(10,innerWidth-width-10))+'px'
+    node.style.top=clamp(point.y-height/2,10,Math.max(10,innerHeight-height-10))+'px'
+  }
+  useLayoutEffect(()=>{anchor.current=tip;place()},[tip])
+  const mounted=!!tip
+  useLayoutEffect(()=>{
+    if(!mounted)return
+    const observer=new ResizeObserver(place)
+    observer.observe(box.current)
+    window.addEventListener('resize',place)
+    return ()=>{observer.disconnect();window.removeEventListener('resize',place)}
+  },[mounted])
+  if(!tip)return null
+  const album=catalog.get(tip.item.id)
+  return el('div',{ref:box,className:tip.leaving?'tip-out':'tip','aria-hidden':true},
+    el('img',{src:cover(album),alt:''}),
+    el('div',{className:'tip-caption'},el('strong',null,album.title),el('span',null,album.artist)))
 })
 
 function Remove({confirm}){
