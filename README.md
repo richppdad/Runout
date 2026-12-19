@@ -1,6 +1,6 @@
-# Runout · Beta 1.1 · комната R10.2
+# Runout · Beta 1.2 · комната R10.2
 
-Откройте Runout-Beta-1.1.html в браузере с включённым WebGL. В автономный файл уже включены React, Three.js, шрифты, все материалы и оригинальные обложки 20 альбомов. Интернет для просмотра не нужен.
+Откройте Runout-Beta-1.2.html в браузере с включённым WebGL. В автономный файл уже включены React, Three.js, шрифты, все материалы и оригинальные обложки 20 альбомов. Интернет для просмотра не нужен.
 
 ## Комната
 
@@ -46,7 +46,7 @@ npm run test:offline
 npm run dev
 ```
 
-Статическую сборку Vite можно проверить через `npm run preview`. Скрипт scripts/offline.mjs собирает Runout-Beta-1.1.html из тех же модулей через Vite, встраивает шрифты, обложки, материалы и библиотеки из node_modules. В репозитории также доступны прежние самостоятельные сборки 04 и 05. Команда `node tests/offline.cjs` проверяет именно этот HTML с помощью модели DOM и подменённого WebGL-рендерера. Полноценный графический тест в браузере требуется отдельно.
+Статическую сборку Vite можно проверить через `npm run preview`. Скрипт scripts/offline.mjs собирает Runout-Beta-1.2.html из тех же модулей через Vite, встраивает шрифты, обложки, материалы и библиотеки из node_modules. В репозитории также доступны прежние самостоятельные сборки 04 и 05. Команда `node tests/offline.cjs` проверяет именно этот HTML с помощью модели DOM и подменённого WebGL-рендерера. Полноценный графический тест в браузере требуется отдельно.
 
 ## Устройство сцены
 
@@ -60,7 +60,7 @@ npm run dev
 
 ## Окружение Beta 1
 
-В `design/Runout-R10.2-Room.blend` сохранена сцена Blender 3.6.23 с 23 источниками света и PBR-материалами. Демонстрационные носители удалены. Штукатурка процедурная, три исходные карты ореха 4K лежат рядом в `design/textures` и подключены по относительным путям. Модель для браузера находится в `public/environment/Runout-R10.2.glb`.
+В `design/Runout-Walnut.blend` сохранена утверждённая сцена Beta 1.2 с материалом Matte American Walnut. В `design/Runout-R10.2-Room.blend` находится исходная сцена до замены шпона. Обе сцены созданы в Blender 3.6.23 с 23 источниками света и PBR-материалами. Демонстрационные носители удалены. Штукатурка процедурная, три исходные карты ореха 4K лежат рядом в `design/textures` и подключены по относительным путям. Модель для браузера находится в `public/environment/Runout-R10.2.glb`.
 
 - В GLB 14 модулей, в том числе отдельные полки, столешница, четыре ящика и две колонки. Одна единица GLB равна метру, при импорте в Three.js корень один раз масштабируется до миллиметров. Положение камеры, полок и наклон стола задаёт `src/environment.json`. В широком кадре 2:1 проекция совпадает с Blender. На высоких экранах видна дополнительная часть стены и пола. На телефоне доступна горизонтальная прокрутка.
 - UV0 сохраняет направление и масштаб материала. При изменённом локальном масштабе детали `grain.py` пересчитывает плотность UV по направлениям каждого острова. UV1 хранит неперекрывающиеся участки запечённого атласа 4096². Статические цвет, отражения и окклюзия рассчитаны вместе в Cycles. Повторное наложение AO затемнит углы. При перестройке мебели или изменении света пересчитайте атлас, проверьте размеры и точки размещения. Отражения запечены под фронтальный ракурс.
@@ -77,7 +77,7 @@ npm run dev
 Проверка без записи в сцену или GLB
 
 ```sh
-blender -b design/Runout-R10.2-Room.blend --python-exit-code 1 -P scripts/r102/bake.py -- --check
+blender -b design/Runout-Walnut.blend --python-exit-code 1 -P scripts/r102/bake.py -- --check
 npm test
 ```
 
@@ -85,12 +85,24 @@ npm test
 
 ### Повторный экспорт
 
-Для пересчёта нужны Blender 3.6, Python с NumPy и Node.js с доступным модулем sharp. Для просмотра уже готового HTML они не нужны.
+Материал Matte American Walnut сохранён в `design/Runout-Walnut.blend`. Скрипт `walnut.py` воспроизводит эту сцену из исходника R10.2. Вариант для боковин отличается только оттенком. Оба материала используют исходные карты шпона из `design/textures`. В браузере остаётся один запечённый атлас. Дополнительной фильтрации кромок нет.
+
+Для частичного запекания используйте Blender 3.6.23, Python с NumPy, Node с sharp 0.35.5, компилятор C и заголовки libjpeg. В архиве [Runout-Beta-1.2.zip](https://github.com/richppdad/Runout/releases/download/beta-1.2/Runout-Beta-1.2.zip) папка `work/base` содержит исходную развёртку `shell.glb`, несжатый атлас `Dusk-0001.png` и контрольный `Dusk.jpg` до замены шпона. При работе из клона скопируйте эту папку из архива. Для обычного запуска приложения и сборки сайта она не требуется.
 
 ```sh
-blender -b design/Runout-R10.2-Room.blend --python-exit-code 1 -P scripts/r102/bake.py -- --dir work/atlas
-blender -b design/Runout-R10.2-Room.blend --python-exit-code 1 -P scripts/r102/develop.py -- --dir work/atlas
-node scripts/r102/encode.cjs work/atlas
+npm ci
+npm install --no-save --package-lock=false sharp@0.35.5
+cc -O2 scripts/r102/blocks.c -o work/blocks -ljpeg
+blender -b design/Runout-R10.2-Room.blend --python-exit-code 1 -P scripts/r102/walnut.py -- design/Runout-Walnut.blend
+blender -b design/Runout-Walnut.blend --python-exit-code 1 -P scripts/r102/bake.py -- --rack-only --dir work/atlas --samples 48
+blender -b design/Runout-Walnut.blend --python-exit-code 1 -P scripts/r102/develop.py -- --dir work/atlas
+node scripts/r102/encode.cjs work/atlas work/base work/blocks
+python3 scripts/r102/pack.py work/atlas --check
+```
+
+Кодировщик переносит блоки JPEG 8 × 8, которые пересекают UV1 стеллажа, и проверяет все прочие острова с отступами. При несовпадении геометрии, UV или защищённых пикселей экспорт прерывается. Повторный рендер Cycles и сборки libjpeg могут отличаться побайтно. Сравните изменения до обновления GLB и контрольной суммы. После проверки упакуйте сцену и проверьте сборку.
+
+```sh
 python3 scripts/r102/pack.py work/atlas public/environment/Runout-R10.2.glb
 npm test
 npm run offline

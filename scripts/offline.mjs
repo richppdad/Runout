@@ -35,5 +35,5 @@ const entry='<script type="module" src="/src/main.js"></script>'
 if(template.split(entry).length!==2||!app.includes('__RUNOUT_ASSETS__'))throw Error('Missing entry or asset resolver')
 const html=template.replace('</head>',()=>'<style>'+css+'</style></head>').replace(entry,()=>js)
   .replace('</body>',()=>'<template id="licenses">'+notices.replaceAll('&','&amp;').replaceAll('<','&lt;')+'</template></body>')
-writeFileSync('Runout-Beta-1.1.html',html)
-console.log('Runout-Beta-1.1.html · '+Object.keys(assets).length+' embedded covers and materials')
+writeFileSync('Runout-Beta-1.2.html',html)
+console.log('Runout-Beta-1.2.html · '+Object.keys(assets).length+' embedded covers and materials')

@@ -11,6 +11,7 @@ cli.add_argument('--dir',type=Path,default=Path('build'))
 cli.add_argument('--size',type=int,default=4096)
 cli.add_argument('--samples',type=int,default=26)
 cli.add_argument('--check',action='store_true')
+cli.add_argument('--rack-only',action='store_true',help='Bake the walnut modules in their original UV1 locations')
 cli.add_argument('--only-export',action='store_true')
 args=cli.parse_args(sys.argv[sys.argv.index('--')+1:])
 out=args.dir.resolve()
@@ -124,11 +125,20 @@ while hi-lo>1:
     else:hi=mid
 atlas=layout(lo)
 print('Atlas',N,'density',lo,'charts',len(atlas),'area',round(sum(w*h for _,_,_,_,w,h in atlas)/N**2,3),flush=True)
+# Keep the mask tied to the actual UV1 layout, including after repacking.
+# PNG rows start at the top, Blender UVs start at the bottom.
+rack=[o for o in parts if o.users_collection[0].name.startswith('01 |')]
+rack_names={o.name for o in rack}
+if args.rack_only:
+    assert len(rack)==10 and all(o.active_material.name.startswith('Matte American Walnut') for o in rack)
+ownership={'rackOnly':args.rack_only,'size':N,'margin':margin,'rack':[],'other':[]}
 for i,rot,x,y,w,h in atlas:
-    tex,idx,coords,*_=charts[i]
+    tex,idx,coords,_,_,name,axis,sign=charts[i]
+    ownership['rack' if name in rack_names else 'other'].append([x,N-y-h,w,h])
     for li,(u,v) in zip(idx,coords):
         if rot:u,v=v,1-u
         tex.data[li].uv=((x+u*w)/N,(y+v*h)/N)
+(out/'islands.json').write_text(json.dumps(ownership))
 for o in parts:o.select_set(True)
 bpy.context.view_layer.objects.active=s.objects['Housed shelf | 0']
 # Keep unjoined per-part nodes for export. The packer groups them into batches.
@@ -137,6 +147,10 @@ bpy.ops.export_scene.gltf(filepath=str(out/'shell.glb'),export_format='GLB',use_
     export_normals=False,export_lights=False,export_extras=False)
 if not args.only_export:
     towers=[o for o in parts if o.name.startswith('Speaker-')]
+    if args.rack_only:
+        for obj in parts:
+            obj.select_set(obj in rack)
+        towers=[]
     for t in towers:
         t.select_set(False)
         t.hide_render=True
@@ -162,17 +176,18 @@ if not args.only_export:
     result=bpy.ops.object.bake(type='COMBINED',target='IMAGE_TEXTURES',uv_layer='Lightmap',
         use_clear=True,margin=margin,margin_type='EXTEND')
     assert 'FINISHED' in result
-    # Independent second pass. Turning off either speaker leaves a clean floor.
-    bpy.ops.object.select_all(action='DESELECT')
-    for t in towers:
-        t.hide_render=False
-        t.select_set(True)
-    bpy.context.view_layer.objects.active=towers[0]
-    bpy.ops.object.join()
-    bpy.context.object.data.uv_layers.active_index=1
-    result=bpy.ops.object.bake(type='COMBINED',target='IMAGE_TEXTURES',uv_layer='Lightmap',
-        use_clear=False,margin=margin,margin_type='EXTEND')
-    assert 'FINISHED' in result
+    if towers:
+        # Independent second pass. Turning off either speaker leaves a clean floor.
+        bpy.ops.object.select_all(action='DESELECT')
+        for t in towers:
+            t.hide_render=False
+            t.select_set(True)
+        bpy.context.view_layer.objects.active=towers[0]
+        bpy.ops.object.join()
+        bpy.context.object.data.uv_layers.active_index=1
+        result=bpy.ops.object.bake(type='COMBINED',target='IMAGE_TEXTURES',uv_layer='Lightmap',
+            use_clear=False,margin=margin,margin_type='EXTEND')
+        assert 'FINISHED' in result
     print('Baked',time.time(),flush=True)
     s.render.image_settings.file_format='PNG'
     s.render.image_settings.color_mode='RGB'
