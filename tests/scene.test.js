@@ -163,3 +163,32 @@ test('all thirty desk slots round-trip through the camera and keep discs on the 
   }
   assert.equal(tableSlot(0,500),-1)
 })
+
+test('each matte shell uses a stable cover palette and legible foil',async()=>{
+  const {palettes}=await import('../src/palettes.js')
+  const luma=color=>new THREE.Vector3(...new THREE.Color(color).toArray()).dot(new THREE.Vector3(.2126,.7152,.0722))
+  const colors=new Set()
+  for(const a of albums){
+    const {primary,accent}=palettes[a.id]
+    colors.add(primary)
+    const [low,high]=[primary,accent].map(luma).sort((a,b)=>a-b)
+    assert.ok((high+.05)/(low+.05)>=4.5,a.title)
+  }
+  assert.ok(colors.size>=albums.length*.8)
+})
+
+test('both spindle bores and tape window remain clear through the molded frame',()=>{
+  globalThis.document={createElement:()=>({getContext:()=>({fillText(){}})})}
+  const m=kit()
+  for(const detail of [true,false]){
+    const body=m.media(fresh(albums[0],'Кассета'),detail)
+    body.updateMatrixWorld()
+    const frame=m.cache.get('mold:window:'+detail)
+    const lip=body.children.find(o=>o.geometry===frame)
+    assert.ok(lip)
+    const solid=x=>new THREE.Raycaster(new THREE.Vector3(x,1.6,20),new THREE.Vector3(0,0,-1)).intersectObject(lip).length>0
+    for(const x of [-21.7,-10,0,10,21.7])assert.equal(solid(x),false)
+    for(const x of [-15,15])assert.equal(solid(x),true)
+  }
+  m.dispose()
+})

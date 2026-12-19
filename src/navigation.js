@@ -4,7 +4,7 @@ const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches
 const easing='cubic-bezier(.22,.7,.25,1)'
 
 // Only one WebGL context. The outgoing cabinet becomes a short-lived bitmap.
-export function slide(stage,view,direction,unlock){
+export function slide(stage,view,direction){
   if(!view||reduced()||!stage.animate)return
   const old=view.snapshot()
   const layer=stage.parentElement
@@ -15,8 +15,8 @@ export function slide(stage,view,direction,unlock){
   const travel=direction*width
   const out=old.animate([{transform:'translate3d(0,0,0)'},{transform:'translate3d('+(-travel)+'px,0,0)'}],{duration:360,easing})
   out.oncancel=out.onfinish=()=>old.remove()
-  stage.animate([{transform:'translate3d('+travel+'px,0,0) scale('+(unlock ? .963 : 1)+')',opacity:unlock ? .3 : 1},
-    {transform:'translate3d(0,0,0) scale(1)',opacity:1}],{duration:unlock?400:360,easing})
+  return stage.animate([{transform:'translate3d('+travel+'px,0,0)'},
+    {transform:'translate3d(0,0,0)'}],{duration:360,easing})
 }
 let audio
 export function clickSound(){

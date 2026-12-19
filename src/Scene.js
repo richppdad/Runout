@@ -13,13 +13,21 @@ export function camera(){
   cam.updateMatrixWorld()
   return cam
 }
-export function lightScene(){
+export function lightScene(display=false){
   const scene=new THREE.Scene()
-  const keyLight=new THREE.DirectionalLight(0xffecd5,1.8)
+  const keyLight=new THREE.DirectionalLight(0xffe6c7,display?2.05:1.29)
   keyLight.position.set(-3,6,8)
-  const fill=new THREE.DirectionalLight(0xfff6ea,.65)
+  const fill=new THREE.DirectionalLight(0xfff2e1,display?.62:.33)
   fill.position.set(6,0,4)
-  scene.add(new THREE.HemisphereLight(0xfff8f2,0xf3d1b8,1.63),keyLight,fill)
+  scene.add(new THREE.HemisphereLight(0xfff5e7,0xf0c6aa,display?1.56:1.22),keyLight,fill)
+  if(!display){
+    // Intensities are scaled for the inverse square law in millimetres.
+    for(const y of [pitch-78,-78]){
+      const light=new THREE.PointLight(0xffc380,36500,1040,2)
+      light.position.set(-78,y,-187)
+      scene.add(light)
+    }
+  }
   return scene
 }
 // The same table plane drives geometry, ray intersection and DOM targets.
@@ -38,6 +46,16 @@ export function tableRect(slot,w=182,h=140,lift=0){
   const left=project(tablePoint(x-w/2,along,lift))
   const right=project(tablePoint(x+w/2,along,lift))
   return {left:50+left.x*100/W,width:(right.x-left.x)*100/W,top:back.y*100/H,height:(front.y-back.y)*100/H}
+}
+export function tablePolygon(slot){
+  const whole=slot===undefined
+  const x=whole?0:columnX(slot),z=whole?230:alongDesk(slot)
+  const w=whole?940:92,h=whole?220:71
+  const points=[[-w,-h],[w,-h],[w,h],[-w,h]].map(([dx,dz])=>{
+    const p=project(tablePoint(x+dx,z+dz))
+    return (50+100*p.x/W)+'% '+(100*p.y/H)+'%'
+  })
+  return 'polygon('+points.join(',')+')'
 }
 export function tableSlot(x,y){
   const k=(y-base+eye)/frontZ
@@ -108,14 +126,11 @@ export class RoomView{
     this.canvas=canvas
     this.camera=camera()
     this.scene=lightScene()
-    this.overlay=lightScene()
+    this.overlay=lightScene(true)
     this.ortho=new THREE.OrthographicCamera(-W/2,W/2,H/2,-H/2,1,3000)
     this.ortho.position.z=1600
     this.models=new Workshop(()=>this.wake())
     this.models.cabinet(this.scene)
-    this.shade=this.models.plane(this.overlay,this.models.get('dim',()=>new THREE.MeshBasicMaterial({color:0x0c0705,transparent:true,opacity:.78,depthWrite:false})),0,0,-990,W,H)
-    this.shade.renderOrder=-4
-    this.shade.visible=false
     this.items=new Map()
     this.time=0
     this.reduce=matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -154,7 +169,7 @@ export class RoomView{
           const shadow=this.models.shadow(this.scene,w,slot.small?h:d,slot.small)
           this.scene.add(body)
           const shade=item.face&&!slot.small?this.models.plane(this.scene,this.models.print('haze',true,.68),dest.x,dest.y,-362.2,w*1.27,h*1.24):null
-          
+
           node={body,shadow,shade,small:slot.small,format:item.format,row:j,face:item.face,start:dest.x,x:dest.x,dest,glide:1,
             hover:axis(0),arrival:arriving===id&&!this.reduce?0:1,h}
           // Complete the drop from the position of the model in hand.
@@ -194,25 +209,31 @@ export class RoomView{
     this.scene.remove(n.body,n.shadow)
     if(n.shade)this.scene.remove(n.shade)
   }
+  renderNow(){
+    this.renderer.clear()
+    this.renderer.render(this.scene,this.camera)
+  }
   snapshot(){
     // Copy in the same task as rendering. WebGL need not preserve its buffer.
     const copy=document.createElement('canvas')
     copy.width=this.canvas.width
     copy.height=this.canvas.height
-    this.renderer.clear()
-    this.renderer.render(this.scene,this.camera)
+    this.renderNow()
     copy.getContext('2d').drawImage(this.canvas,0,0)
     return copy
   }
   highlight(id){this.hot=id;this.wake()}
   show(item,kind,at={x:0,y:0}){
     if(this.fore)this.overlay.remove(this.fore.g)
+    if(this.fore)this.overlay.remove(this.fore.cast)
     this.fore=null
-    this.shade.visible=kind==='view'
     if(item){
-      const g=this.models.media({...item,face:true},kind==='view')
+      const spine=kind==='drag'&&item.format==='LP'&&!item.face
+      const g=this.models.media({...item,face:!spine},kind==='view'||item.format==='Кассета')
+      const cast=this.models.plane(this.overlay,this.models.print('haze',true,.92),0,0,-500,1,1)
+      cast.renderOrder=-2
       this.overlay.add(g)
-      this.fore={item,kind,g,x:axis(at.x),y:axis(at.y),target:at,t:0,tilt:axis(0),up:axis(0)}
+      this.fore={item,kind,g,cast,spine,x:axis(at.x),y:axis(at.y),target:at,t:0,tilt:axis(0),up:axis(0)}
     }
     this.wake()
   }
@@ -286,22 +307,21 @@ export class RoomView{
       const tilt=this.reduce?0:spring(f.tilt,view?clamp(f.target.x/900,-.85,.85):clamp(-f.x.v/3800,-.38,.38),dt)
       const up=this.reduce?0:spring(f.up,view?clamp(-f.target.y/800,-.6,.6):clamp(f.y.v/4000,-.25,.25),dt)
       const lp=f.item.format==='LP',cd=f.item.format==='CD'
-      const scale=view?Math.min(635/h,(mobile?1570:965)/w/(lp?1.58:cd?2:1.1)):Math.min(292/w,282/h)
+      const scale=view?Math.min(635/h,(mobile?1570:965)/w/(lp?1.58:cd?2:1.1)):
+        f.spine?1.08:Math.min(305/w,282/h)
       const open=view?smooth(clamp((f.t-.28)/.72,0,1)):0
       f.g.scale.setScalar(scale*(.38+t*.62))
       f.g.position.set(x+(lp?-82:cd?55:0)*scale*open,y,0)
       pose(f.g,f.item,open,tilt,up)
-      if(!view)f.g.rotation.z+=tilt*.27
-      this.shade.material.opacity=.115*t
+      if(f.spine){
+        f.g.rotation.set(0,-Math.PI/2+.094+tilt*.055,.054+tilt*.07,'ZXY')
+      }else if(!view)f.g.rotation.z+=tilt*.27
+      const spread=f.g.scale.x
+      const width=f.spine?42:w*(view&&lp?1.66:view&&cd?2.1:1.16)
+      f.cast.scale.set(spread*width*1.24,spread*h*1.36,1)
+      f.cast.position.set(x+11,y-19,-500)
+      f.cast.rotation.z=f.g.rotation.z
       r.clearDepth()
-      // Background dimming must precede the opaque parts of the inspected model.
-      if(view){
-        this.shade.visible=true
-        f.g.visible=false
-        r.render(this.overlay,this.ortho)
-        this.shade.visible=false
-        f.g.visible=true
-      }
       r.render(this.overlay,this.ortho)
       if(f.t<1||(!this.reduce&&[f.x,f.y,f.tilt,f.up].some(a=>a.v!==0)))moving=true
     }

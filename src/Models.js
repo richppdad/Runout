@@ -1,5 +1,7 @@
+import {fitRoom} from './Joinery.js'
+import {buildTape} from './Cassette.js'
 import * as THREE from 'three'
-import {catalog,cover,material,width,headroom,pitch,smallY,deskDepth,deskAngle} from './collection.js'
+import {catalog,cover,material,width,pitch} from './collection.js'
 
 // Mesh transforms are in millimetres. Geometry, finishes and cover maps are
 // shared for the lifetime of the room, including across page changes.
@@ -91,8 +93,8 @@ export class Workshop {
         return t
       })
       return new THREE.MeshPhysicalMaterial({map:this.texture(name),specularIntensity:.22,
-        normalMap:detail('grainnormal'),normalScale:new THREE.Vector2(.27,.27),
-        roughnessMap:detail('grainrough'),roughness:.99,metalness:0})
+        normalMap:detail('grainnormal'),normalScale:new THREE.Vector2(.4,.4),
+        roughnessMap:detail('grainrough'),roughness:.88,metalness:0})
     })
   }
   cabinet(scene){
@@ -122,51 +124,29 @@ export class Workshop {
     for(let j=0;j<2;j++){
       const y=-pitch*j
       board(scene,y,false)
-      this.plane(scene,this.walnut(j?'lower':'back'),0,y+headroom/2,-364,width,headroom)
     }
-    // Soft occlusion across the niche joins. Wide shadow falloff hides the seam.
-    const joint=this.get('join',()=>new THREE.ShaderMaterial({
-      transparent:true,depthWrite:false,
-      vertexShader:'varying vec2 q; void main(){q=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-      fragmentShader:'varying vec2 q; void main(){float side=exp(-min(q.x,1.-q.x)*41.); float floorShade=exp(-q.y*13.); float top=exp((q.y-1.)*45.);gl_FragColor=vec4(.066,.029,.014,.45*side+.49*floorShade+.32*top);}'
-    }))
-    for(let j=0;j<2;j++)this.plane(scene,joint,0,headroom/2-j*pitch,-363.6,width,headroom)
-    const desk=this.group(scene,0,smallY,-364)
-    desk.rotation.x=deskAngle
-    const depth=deskDepth
-    this.box(desk,shade,0,-17,depth/2,1990,34,depth)
-    this.plane(desk,this.walnut('floor'),0,.04,depth/2,1990,depth).rotation.x=-Math.PI/2
-    this.plane(desk,trim,0,-17,depth+.2,1990,33.7)
-    this.box(desk,this.paint(0xae8058,.08),0,-1.2,depth,1989,2.4,1.4)
-    this.box(desk,accent,0,-3,depth,1989,1.6,1.1)
-    this.box(desk,shade,0,-33,depth,1989,2,1)
-    // Freestanding trestles below the overhanging top, independent of the cabinet.
-    for(const sign of [-1,1]){
-      for(const z of [-280,25]){
-        const top=smallY-(z+364)*Math.tan(deskAngle)-20
-        const length=top+742
-        this.box(scene,post,sign*887,top-length/2,z,71,length,76)
-        this.box(scene,accent,sign*854,top-length/2,z+38,2,length,1)
-        this.plane(scene,this.print('haze',true,.79),sign*887,-741,z+6,235,272).rotation.x=-Math.PI/2
-        this.plane(scene,this.print('occlusion',true,.95),sign*887,-740,z,124,130).rotation.x=-Math.PI/2
-      }
-    }
-    this.box(scene,trim,0,smallY-146,17,1710,60,56)
-    this.box(scene,this.paint(0x150c08,0,.48),0,smallY-146,46,1710,60,1)
+    fitRoom(this,scene)
   }
   recess(body,index){
     const fold=body.children.find(n=>n.userData.spine)
     if(!fold)return
     const normal=fold.userData.original??=fold.material
-    fold.material=index%13===9||index%23===4?this.get('ambient'+normal.uuid,()=>{
+    // A shallow recess separates small groups without widening the spines.
+    const band=index%43
+    const level=band<2?0:band<5||band>=41?1:band<11||band===27?2:3
+    fold.material=level<3?this.get('ambient'+level+normal.uuid,()=>{
       const m=normal.clone()
-      m.color.setHex(0xc8b7a8)
+      m.color.setHex([0x655443,0x988571,0xd2c2ad][level])
       return m
     }):normal
   }
   shadow(p,w,d,small=false){
-    const contact=this.plane(p,this.print('occlusion',true,.99),0,.34,0,Math.max(w*1.24,w+15),small?d*1.32:Math.min(d+87,319))
+    const contact=this.plane(p,this.print('occlusion',true,.99),0,.34,0,Math.max(w*1.24,w+15),small?d*1.43:Math.min(d+108,319))
     contact.rotation.x=-Math.PI/2
+    if(small||w>300){
+      const core=this.plane(contact,this.print('haze',true,.93),.012,-.025,.06,.93,.78)
+      core.renderOrder=2
+    }
     contact.renderOrder=1
     return contact
   }
@@ -249,71 +229,7 @@ export class Workshop {
     }
     g.userData.lid=lid
   }
-  cassette(g,a,detail){
-    const resin=this.paint(0x282a2c,.28,.64), black=this.paint(0x141312,.17)
-    const label=this.paint(0xdacdb6), hub=this.paint(0xd7c8aa,.18)
-    this.box(g,black,0,0,-1,100.4,63.1,8)
-    this.box(g,resin,0,0,3.5,100,62,2.6)
-    for(const s of [-1,1]){
-      this.box(g,resin,49.4*s,0,0,1.6,61,10.5)
-      this.box(g,resin,0,s*30.7,0,98,1.5,10)
-    }
-    this.box(g,label,0,15.4,4.92,92,23,.3)
-    for(const x of [-41,41])this.box(g,label,x,0,4.92,10,9,.3)
-    this.box(g,label,0,-11.6,4.92,92,9,.3)
-    this.box(g,black,0,1.35,5,72,19,.38)
-    this.box(g,this.paint(0xa14524),0,12.7,5.2,92,2,.17)
-    this.plane(g,this.print(a.id),-35,18.4,5.46,16,16)
-    this.box(g,this.paint(0x25221f),0,-25,0,60,12,12)
-    for(const x of [-22,-12,12,22])this.ring(g,black,x,-25,6.04,2.15)
-    for(const s of [-1,1]){
-      const reel=this.group(g,21.25*s,1.3,5.2)
-      this.ring(reel,hub,0,0,.09,7.5,.625)
-      for(let k=0;k<6;k++){
-        const tooth=this.group(reel)
-        tooth.rotation.z=k*Math.PI/3
-        this.box(tooth,hub,0,4.45,.26,1.52,2.64,.55)
-      }
-      if(detail){
-        for(const y of [-27,27]){
-          this.wheel(g,this.paint(0x706960,.22),46*s,y,5.03,1.5,.5,16)
-          this.box(g,black,46*s,y,5.34,1.8,.26,.08)
-          this.box(g,black,46*s,y,5.34,.26,1.8,.08)
-        }
-        this.ring(g,resin,21.25*s,1.3,5.62,8,.935)
-      }
-    }
-    this.box(g,this.paint(0xb7b4a1,.7,.31),0,1.3,5.27,23,12,.13)
-    this.plane(g,this.print('glint',true,.38),0,0,6.25,99,62)
-    for(const x of [-1,1])this.box(g,this.paint(0x29180f),x*9,1.3,5.22,5,11,.05)
-    if(detail){
-      this.plane(g,this.print('finish',true,.18),0,19.2,5.5,92,15)
-      for(const s of [-1,1]){
-        this.box(g,this.paint(0x635d50,.3),0,1.3+9.3*s,5.42,72,.36,.31)
-        this.box(g,this.paint(0x3a3129,.13),35.8*s,1.3,5.39,.52,18,.27)
-        this.ring(g,this.paint(0x403633),21.25*s,1.3,5.32,8.9,.89)
-      }
-      for(let i=-5;i<=5;i++)this.box(g,hub,i*2,4,5.42,.18,i%5?1:2,.13)
-      for(let i=-17;i<=17;i++)this.box(g,resin,i*1.68,-19.8,6.08,.31,1.2,.15)
-      const m=this.get('name'+a.id,()=>{
-        const canvas=document.createElement('canvas')
-        canvas.width=1024
-        canvas.height=156
-        const c=canvas.getContext('2d')
-        c.fillStyle='#2b1c13'
-        c.font='bold 62px Arial'
-        c.fillText(a.title,10,64,923)
-        c.font='47px Arial'
-        c.fillText(a.artist,10,129,877)
-        c.fillText('A',962,128)
-        const map=new THREE.CanvasTexture(canvas)
-        map.colorSpace=THREE.SRGBColorSpace
-        this.cache.set('sticker'+a.id,map)
-        return new THREE.MeshBasicMaterial({map,transparent:true,depthWrite:false})
-      })
-      this.plane(g,m,9,20.25,5.6,65,10)
-    }
-  }
+  cassette(g,a,detail){buildTape(this,g,a,detail)}
   media(item,detail=false){
     const a=catalog.get(item.id),g=this.group()
     if(item.format==='LP'){

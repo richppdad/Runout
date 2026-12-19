@@ -1,7 +1,7 @@
 import React from 'react'
 import {albums} from './albums.js'
 import {createCollection,dailyLimit,noteLimit,words,catalog,clamp,cover,formats,fresh,insertion,layout,load,locate,matches,pageCount,save,localDay,span,used,pageOf,smallRow,footprint,deskSize,goal} from './collection.js'
-import {RoomView,W,H,base,hit,planeFactor,tableSlot,tableRect} from './Scene.js'
+import {RoomView,W,H,base,hit,planeFactor,frontZ,tableSlot,tablePolygon} from './Scene.js'
 
 import {slide,clickSound,useCabinetSwipe} from './navigation.js'
 
@@ -100,6 +100,51 @@ function Remove({confirm}){
     onClick:()=>Date.now()<deadline?confirm():arm(Date.now()+3000)},deadline?text:icon('trash',18))
 }
 
+// A dense run of 3 mm spines is one focusable control. Pick the nearest
+// projected fold by binary search without mounting hundreds of hit strips.
+function Spines({cells,j,announce,inspect,grab}){
+  const current=useRef(0),last=useRef(null)
+  const first=hit(cells[0],j,cells),end=hit(cells.at(-1),j,cells)
+  const left=first.left-1,right=end.left+end.width+1
+  const position=(e,index)=>{
+    const box=e.currentTarget.getBoundingClientRect()
+    const t=clamp(1-(e.clientY-box.top)/box.height,0,1)
+    const cx=i=>(cells[i].x-cells[i].shift*t)*planeFactor
+    if(index===undefined){
+      const x=((left+(right-left)*(e.clientX-box.left)/box.width)/100-.5)*W
+      let lo=0,hi=cells.length-1
+      while(lo<hi){
+        const mid=(lo+hi)>>1
+        if(x<(cx(mid)+cx(mid+1))/2)hi=mid
+        else lo=mid+1
+      }
+      index=lo
+    }
+    current.current=clamp(index,0,cells.length-1)
+    const item=cells[current.current].item
+    if(last.current!==item.uid){
+      last.current=item.uid
+      e.currentTarget.setAttribute('aria-label',title(item))
+      const cell=cells[current.current]
+      announce(item,{x:box.left+box.width*(50+100*(cell.x-cell.shift/2)*planeFactor/W-left)/(right-left),y:box.top+box.height/2})
+    }
+    return item
+  }
+  const leave=()=>{last.current=null;announce(null)}
+  return el('button',{className:'hit dense','aria-label':title(cells[0].item),
+    style:percent({...first,left,width:right-left}),
+    onPointerMove:e=>{if(e.pointerType!=='touch')position(e)},
+    onPointerDown:e=>grab(e,position(e)),onPointerLeave:leave,onBlur:leave,
+    onFocus:e=>{if(e.currentTarget.matches(':focus-visible'))position(e,current.current)},
+    onKeyDown:e=>{
+      if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+        e.preventDefault()
+        position(e,current.current+(e.key==='ArrowLeft'?-1:1))
+      }
+    },
+    onClick:e=>{if(!e.detail)inspect(cells[Math.min(cells.length-1,current.current)].item)}})
+}
+
 export function Room({storage}){
   const [collection]=useState(()=>createCollection(load(storage)))
   const state=React.useSyncExternalStore(collection.subscribe,collection.get)
@@ -123,8 +168,8 @@ export function Room({storage}){
   const prior=useRef({page,pages}),handle=useRef()
   const left=dailyLimit-state.dailyCount,threshold=goal(pages)
   const overflow=rows[page*3+2].slice(deskSize)
-  const spots=React.useMemo(()=>drag?.item.format&&drag.item.format!=='LP'?
-    Array.from({length:deskSize},(_,k)=>percent(tableRect(k))):[],[drag?.item.format])
+  const transition=useRef(null)
+  const vacant=rows.slice(3*page,3*page+3).every(row=>!row.length)
   const allowed=React.useMemo(()=>{
     if(!drag)return []
     if(drag.item.format!=='LP')return [2]
@@ -152,6 +197,7 @@ export function Room({storage}){
     announce(null);setNote(null);setPanel(mode);setQ('');setSlice(40)
   }
   function go(p){
+    if(transition.current?.playState==='running')return true
     if(p<0||p>=pages||p===page)return false
     announce(null)
     if(drag)setDrag({...drag,plan:null,row:null})
@@ -159,6 +205,7 @@ export function Room({storage}){
     return true
   }
   function expandCabinet(){
+    if(transition.current?.playState==='running')return
     if(page<pages-1){go(page+1);return}
     const result=collection.apply({type:'expand'})
     if(result.error){notify('До следующего шкафа · '+count+' / '+threshold);return}
@@ -213,18 +260,24 @@ export function Room({storage}){
     const compact=item.format!=='LP'
     const j=compact?2:screenY>base+14?1:0
     const row=page*3+j,floor=base+j*405
-    const point={x:compact?tableSlot(p.x,screenY):p.x/planeFactor}
+    let cursor=compact?tableSlot(p.x,screenY):p.x/planeFactor
     const inside=x>=box.left&&x<=box.right&&y>=box.top&&y<=box.bottom&&
-      (compact?point.x>=0:Math.abs(p.x)<976&&screenY>=floor-377&&screenY<=floor)
-    if(!item.face){
+      (compact?cursor>=0:Math.abs(p.x)<976&&screenY>=floor-377&&screenY<=floor)
+    if(inside&&!item.face){
       // Invert the same sloped projection used for each pointer target.
       const rowCells=layout(rows[row].filter(i=>i.uid!==item.uid))
       const t=clamp((floor-screenY)/315,0,1)
-      const near=rowCells.find(c=>c.x-c.shift*t>=point.x)??rowCells.at(-1)
-      if(near)point.x+=t*near.shift
+      const near=rowCells.find(c=>c.x-c.shift*t>=cursor)??rowCells.at(-1)
+      if(near)cursor+=t*near.shift
     }
-    const plan=inside?insertion(rows,item,row,point.x):null
-    return {item,plan,row:inside?row:null,inside,x:point.x,manual:drag?.manual,adding:drag?.adding}
+    const plan=inside?insertion(rows,item,row,cursor):null
+    return {item,plan,row:inside?row:null,inside,x:cursor,manual:drag?.manual,adding:drag?.adding}
+  }
+  function previewSlot(e){
+    if(pending.current||!drag?.manual||e.pointerType==='touch')return
+    const t=target(drag.item,e.clientX,e.clientY)
+    if(t.plan?.at!==valid?.at||t.plan?.item.slot!==valid?.item.slot||t.row!==drag.row)
+      setDrag({...t,position:drag.position})
   }
   function grab(e,item,fromCatalog=false){
     if(e.button!==0||!e.isPrimary||moving||active)return
@@ -250,7 +303,8 @@ export function Room({storage}){
   function centerItem(item,adding){
     pending.current=null
     last.current=null
-    setDrag({item,manual:true,plan:null,adding,position:{x:0,y:0}})
+    const placement=item.format==='LP'?{...item,face:false,anchor:undefined}:item
+    setDrag({item:placement,manual:true,plan:null,adding,position:{x:0,y:0}})
   }
   useLayoutEffect(()=>{
     if(!drag?.manual||pending.current)return
@@ -259,10 +313,10 @@ export function Room({storage}){
       if(pending.current)return
       const rect=stage.current.getBoundingClientRect()
       const x=rect.width<=v.clientWidth ? .5 : ((v.scrollLeft||0)+(v.clientWidth||rect.width)/2)/rect.width
-      const pos={x:(x-.5)*W,y:0}
-      if(handle.current)handle.current.style.left=x*100+'%'
+      const pos={x:(x-.5)*W,y:drag.item.format==='LP'?-60:drag.item.format==='CD'?-108:-143}
+      if(handle.current)Object.assign(handle.current.style,{left:x*100+'%',top:(50-pos.y*100/H)+'%'})
       if(first)view.current?.show(drag.item,'drag',pos)
-      else view.current?.point(pos.x,0)
+      else view.current?.point(pos.x,pos.y)
     }
     align(true)
     const follow=()=>align()
@@ -314,7 +368,7 @@ export function Room({storage}){
     // Consume the landing only once the new mesh can actually be inserted.
     if(arrive.current&&(moving||active))return
     if(view.current)view.current.reduce=matchMedia('(prefers-reduced-motion: reduce)').matches
-    if(page!==prior.current.page)slide(stage.current,view.current,Math.sign(page-prior.current.page),pages>prior.current.pages)
+    if(page!==prior.current.page)transition.current=slide(stage.current,view.current,Math.sign(page-prior.current.page))
     prior.current={page,pages}
     view.current?.populate(visible,page,drag?.item.uid||current?.item.uid,arrive.current)
     if(arrive.current){
@@ -439,17 +493,21 @@ export function Room({storage}){
     const r=page*3+j, row=visible[r]||[],compact=smallRow(r)
     const cells=layout(row)
     const manual=drag?.manual
+    const ghost=valid?.r===r&&cells[valid.at]
+    const ghostBox=ghost&&hit(ghost,j,cells)
+    const dense=!fallback&&!compact&&cells.length>64&&cells.every(c=>!c.item.face)
     const start=100*(compact?base+443:base+405*j-377)/H
     return el('section',{key:r,className:'shelf','aria-label':label(r)},
       !count&&j===0&&!moving&&el('button',{className:'ghost',onClick:()=>search(),'aria-label':'Добавь первый альбом'},
         el('span',{className:'ghostLP'}),el('span',{className:'paper'},el('b',null,icon('plus',24)),el('strong',null,'Добавь первый альбом'))),
-      ...(cells.map((s,index)=>{
-        const item=s.item,placeholder=item.uid===drag?.item.uid
+      dense&&!moving&&el(Spines,{cells,j,announce,inspect,grab}),
+      ...(dense||moving?[]:cells.map(s=>{
+        const item=s.item
         const targetBox=hit(s,j,cells),style=percent(targetBox)
         if(!item.face){
           const skew='skewX('+Math.asin(s.shift/s.h)+'rad)'
           style.transform=skew
-          if(!placeholder&&!fallback){
+          if(!fallback){
             // Keep the hit strip in subpixel transform space. Independent
             // rounding of 1–2 px layout boxes makes adjacent records overlap.
             style.left=0
@@ -458,14 +516,8 @@ export function Room({storage}){
             style.transform='translateX('+targetBox.left+'%) '+skew+' scaleX('+(targetBox.width/100)+')'
           }
         }
-        if(placeholder&&!item.face){
-          style.left=(50+100*(s.x-s.shift/2-2)*planeFactor/W)+'%'
-          style.width='max(3px,.2%)'
-        }
         if(fallback&&item.face)style.backgroundImage='url("'+cover(catalog.get(item.id))+'")'
         if(fallback&&!item.face){style.width='max(4px, .18%)';style.backgroundColor=catalog.get(item.id).edge[5]}
-        if(placeholder&&!valid)return null
-        if(placeholder)return el('i',{key:'insert',className:'insert',style})
         return el('button',{key:item.uid,className:'hit',style,'aria-label':title(item)+' · '+fmt(item.format),
           onContextMenu:e=>e.preventDefault(),
           onPointerDown:e=>grab(e,item),
@@ -483,13 +535,20 @@ export function Room({storage}){
           }},onBlur:()=>announce(null),
           onClick:e=>{if(e.detail===0&&!moving)inspect(item)}})
       })),
+      ghost&&el('i',{className:'insert',style:ghost.small?{inset:0,clipPath:tablePolygon(ghost.item.slot)}:
+        ghost.item.face?percent(ghostBox):{
+          top:ghostBox.top+'%',height:ghostBox.height+'%',
+          left:(50+100*(ghost.x-ghost.shift/2)*frontZ/(frontZ+ghost.inset)/W)+'%',
+          transform:'translateX(-50%) skewX('+Math.asin(ghost.shift/ghost.h)+'rad)'
+        }},!ghost.item.face&&el('i',{className:'ghost-slot'})),
       moving&&allowed.includes(j)&&el('button',{className:'zone'+(drag.row===r?' over':'')+(manual?' manual':''),
         'aria-label':compact?'Положить на стол':'Поставить на полку '+(j+1),
-        style:{top:start+'%',height:(compact?169:377)/H*100+'%'},
+        style:compact?{inset:0,width:'100%',height:'100%',clipPath:tablePolygon()}: {top:start+'%',height:377/H*100+'%'},
+        onPointerMove:previewSlot,onPointerLeave:()=>{
+          if(!pending.current&&manual&&valid?.r===r)setDrag({...drag,plan:null,row:null})
+        },
         onClick:e=>drop(e.detail===0?{inside:true,item:drag.item,row:r}:target(drag.item,e.clientX,e.clientY),drag.adding)},
-        compact?null:el('span',null,label(r))),
-      moving&&compact&&allowed.includes(2)&&spots.map((style,k)=>
-        el('i',{key:k,className:'spot'+(valid?.item.slot===k?' lit':''),style})))
+        compact?null:el('span',null,label(r))))
   }
   // While editing a note the inspector hides the shelf controls. Keep them
   // mounted for focus restoration without laying out every spine per keystroke.
@@ -510,7 +569,7 @@ export function Room({storage}){
     cancelReveal()
     revealFrame.current=requestAnimationFrame(()=>{
       const v=viewport.current, cell=layout(rows[r]).find(s=>s.item.uid===item.uid)
-      if(!cell){search('drawer');return}
+      if(!cell){search('drawer');setQ(catalog.get(item.id).title);return}
       v.scrollLeft=stage.current.clientWidth*(.5+cell.x/W)-v.clientWidth/2
       view.current?.highlight(item.uid)
       revealTimer.current=setTimeout(()=>{if(view.current?.hot===item.uid)view.current.highlight(null)},1600)
@@ -547,7 +606,7 @@ export function Room({storage}){
         active.format==='LP'&&el('div',{className:'orientation',style:{'--part':+active.face}},...[false,true].map(face=>el('button',{key:String(face),'aria-pressed':face===active.face,onClick:()=>setActive({...active,face})},face?'Обложкой':'Корешком'))),
         el(Personal,{key:active.uid,item:current?.item||active,edit}),
         !current?el('button',{className:'primary',onClick:()=>commit({type:'add',item:active})},icon('plus'),'Добавить в коллекцию'):
-          current.item.format!==active.format?el('button',{className:'primary',onClick:()=>commit({type:'format',item:active})},'Заменить на '+({LP:'винил',CD:'CD','Кассета':'кассету'})[active.format]):
+          current.item.format!==active.format?el('button',{className:'primary',onClick:()=>commit({type:'format',item:active})},'Сохранить формат'):
           active.face!==current.item.face?el('button',{className:'primary',onClick:()=>commit({type:'turn',item:active})},active.face?'Развернуть обложкой':'Поставить корешком'):
           el('button',{className:'primary',onClick:dismiss},'Вернуть на место'),
         el('div',{className:'actions'},
@@ -555,6 +614,11 @@ export function Room({storage}){
           current&&el(Remove,{key:active.uid,confirm:()=>commit({type:'remove',item:active})}))))
   }
   return el('div',{className:'room'+(fallback?' fallback':'')+(moving?' moving':'')+(active?' inspecting':'')+(panel?' searching':'')},
+    el('div',{className:'surround','aria-hidden':true},
+      el('div',{className:'skirting'}),
+      el('div',{className:'parquet'},...Array.from({length:15},(_,i)=>el('i',{key:i,style:{'--i':i}}))),
+      ...['west','east'].map(side=>el('div',{className:'bay '+side,key:side},
+        el('div',{className:'sconce'},el('i'))))),
     el('svg',{className:'optics',width:0,height:0,'aria-hidden':true},
       el('filter',{id:'refract',x:'0%',y:'0%',width:'100%',height:'100%',colorInterpolationFilters:'sRGB'},
         el('feTurbulence',{type:'fractalNoise',baseFrequency:'.008 .021',numOctaves:1,seed:5,result:'flow'}),
@@ -562,11 +626,11 @@ export function Room({storage}){
     moving&&drag.manual&&el('div',{className:'cancelArea',onPointerDown:dismiss}),
     !panel&&!active&&el('header',null,el('span',{className:'wordmark'},'Runout'),
       el('div',{className:'tools glass'},
-        el('span',{className:'quota'+(left<=3?' low':''),role:'status',title:'Осталось добавлений до полуночи'},
-          left?el(React.Fragment,null,el('span',null,'Осталось: '),left+' из '+dailyLimit):'Лимит на сегодня исчерпан'),
+        !moving&&el('span',{className:'quota'+(left<=3?' low':''),role:'status',title:'Осталось добавлений до полуночи'},
+          left?'Сегодня ещё '+left:'Лимит на сегодня исчерпан'),
         el('button',{className:'add',onClick:()=>moving?dismiss():search(),title:moving?'Отмена':'Поиск  ⌘ K','aria-label':moving?'Отмена':'Открыть поиск'},icon(moving?'close':'search',20)))),
     !panel&&!active&&el('nav',{className:'dock glass'},
-      !moving&&el('button',{className:'library',onClick:()=>search('mine'),'aria-label':'Коллекция '+count,title:'Коллекция'},icon('list',19),el('b',null,count)),
+      !moving&&el('button',{className:'library',onClick:()=>search('mine'),'aria-label':'Коллекция '+count,title:'Коллекция'},icon('list',18),el('b',null,'Мои · '+count)),
       moving&&drag.manual&&el('div',{className:'versions',style:{'--part':formats.indexOf(drag.item.format)}},...formats.map(f=>
         el('button',{key:f,'aria-pressed':f===drag.item.format,onClick:()=>centerItem(f===drag.item.format?drag.item:fresh(catalog.get(drag.item.id),f,drag.item),drag.adding)},fmt(f)))),
       pages>1&&el('button',{'aria-label':'Предыдущий шкаф',disabled:!page,onClick:()=>go(page-1)},icon('left',16)),
@@ -575,16 +639,20 @@ export function Room({storage}){
         return el('button',{key:i,'aria-label':'Шкаф '+(i+1),'aria-current':page===i,onClick:()=>go(i)})
       })),
       pages>1&&el('button',{'aria-label':'Следующий шкаф',disabled:page+1>=pages,onClick:()=>go(page+1)},icon('right',16)),
+      !moving&&page===pages-1&&el('span',{className:'progress',title:'До следующего шкафа'},
+        count>=threshold?'Шкаф доступен':el(React.Fragment,null,el('span',null,'Новый шкаф'),count+' / '+threshold,
+          el('i',{style:{'--progress':(100*count/threshold)+'%'}}))),
       !moving&&page===pages-1&&el('button',{className:'expand',onClick:expandCabinet,title:count>=threshold?'Открыть шкаф':'Следующий шкаф · '+count+' / '+threshold,'aria-label':'Добавить шкаф'},icon('plus',18))),
-    !moving&&!active&&!panel&&page===pages-1&&el('button',{className:'future',onClick:expandCabinet,'aria-label':count>=threshold?'Открыть следующий шкаф':'Новый шкаф · '+count+' из '+threshold},
-      el('span',null,el('i',{style:{width:Math.min(100,count*100/threshold)+'%'}})),el('small',null,count>=threshold?'Открыть':count+' / '+threshold)),
     panel&&list(),
     el('main',{ref:viewport,className:(page?'prev ':'')+(page+1<pages?'next':''),
       onPointerDown:e=>{if(drag?.manual&&(e.target===e.currentTarget||e.target===stage.current||e.target===canvas.current))dismiss()}},
       el('div',{className:'stage',ref:stage},el('canvas',{ref:canvas}),...shelfControls,
+        count>0&&vacant&&!active&&!moving&&!panel&&el('button',{className:'vacant',onClick:()=>search()},
+          'Шкаф '+(page+1)+' пока пуст',el('small',null,'Добавить альбом')),
         !moving&&!panel&&!active&&overflow.length>0&&el('button',{className:'drawer glass',onClick:()=>search('drawer')},'Ящик · '+overflow.length),
         drag?.manual&&el('button',{className:'handle',ref:handle,'aria-label':'Перетащить носитель',onPointerDown:take,
-          style:fallback?{backgroundImage:'url("'+cover(catalog.get(drag.item.id))+'")'}:undefined}))),
+          style:fallback?(drag.item.format==='LP'?{width:'6px',backgroundColor:catalog.get(drag.item.id).edge[5]}:
+            {backgroundImage:'url("'+cover(catalog.get(drag.item.id))+'")'}):undefined}))),
     !moving&&!active&&!panel&&el(Peek,{ref:peek}),
     moving&&el('div',{className:'notice movingNote'},drag.manual?note?.text||(!allowed.length?'Нет места':drag.item.format==='LP'?'Перетащи на полку':'Перетащи на стол'):drag.inside&&!valid?'Нет места':valid?label(valid.r):'Перенеси '+destination(drag.item)),
     note&&!moving&&el('div',{className:'notice',style:active||panel?{zIndex:21,bottom:'3%'}:undefined,role:'status'},note.text,note.undo&&el('button',{onClick:note.undo},'Отменить')),

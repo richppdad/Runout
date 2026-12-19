@@ -69,6 +69,7 @@ export function layout(row){
     else if(index===0)shift=x+width/2+.055
     else if(row[index-1].face)shift=10.92
     else shift+=Math.max(0,step-t/Math.sqrt(1-(shift/h)**2)-.014-.034*noise)
+    shift=Math.min(shift,h*.15)
     const height=item.face?h:h-2.3*seed(item.uid+'h')
     const slot={item,x:x+step/2,w:item.face?w:t,h:height,d:item.face?t:w,step,index,
       small:false,shift:shift*height/h,inset:36+depth*7+noise*.5}
