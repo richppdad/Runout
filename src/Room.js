@@ -4,7 +4,8 @@ import {rack,shelfY} from './Dimensions.js'
 import {sizes,headroom,width,createCollection,dailyLimit,noteLimit,words,catalog,clamp,cover,formats,fresh,insertion,layout,load,locate,matches,pageCount,save,localDay,span,used,pageOf,smallRow,footprint,deskSize,goal} from './collection.js'
 import {RoomView,W,H,base,hit,planeFactor,frontZ,tableSlot,tablePolygon} from './Scene.js'
 
-import {slide,clickSound,useCabinetSwipe} from './navigation.js'
+import {installFan} from './FanInput.js'
+import {CabinetTrack,cabinetTarget,slideHeldAlbum,clickSound,useCabinetSwipe} from './navigation.js'
 
 const el=React.createElement
 const {useState,useRef,useLayoutEffect,useEffect}=React
@@ -84,9 +85,51 @@ function Personal({item,edit}){
 // Keep pointer feedback out of the shelf and catalog render path.
 const Peek=React.forwardRef(function Peek(_,ref){
   const [tip,setTip]=useState(null)
-  React.useImperativeHandle(ref,()=>setTip,[])
-  return tip&&el('div',{className:'tip',style:{left:clamp(tip.x+(tip.x>innerWidth*.64?-99:99),83,innerWidth-83),top:clamp(tip.y-64,22,innerHeight-174)}},
-      el('img',{src:cover(catalog.get(tip.item.id)),alt:''}),el('strong',null,catalog.get(tip.item.id).title),el('span',null,catalog.get(tip.item.id).artist))
+  const box=useRef(null),anchor=useRef(null)
+  // Keep one cover and caption mounted through short gaps between spines.
+  React.useImperativeHandle(ref,()=>next=>{
+    setTip(prev=>next||(prev&&{...prev,leaving:true}))
+  },[])
+  useEffect(()=>{
+    if(!tip?.leaving)return
+    const timer=setTimeout(()=>setTip(current=>current===tip?null:current),200)
+    return ()=>clearTimeout(timer)
+  },[tip])
+  function place(){
+    const node=box.current,point=anchor.current
+    if(!node||!point||point.leaving)return
+    const {width,height}=node.getBoundingClientRect()
+    if(point.fan){
+      const {left,right,top,bottom}=point.fan
+      const flip=innerWidth-right<left
+      const x=flip?left-width-12:right+12
+      const fits=x>=10&&x+width<=innerWidth-10
+      const y=fits?point.y-height/2:top>innerHeight-bottom?top-height-12:bottom+12
+      node.style.left=clamp(x,10,Math.max(10,innerWidth-width-10))+'px'
+      node.style.top=clamp(y,10,Math.max(10,innerHeight-height-10))+'px'
+      return
+    }
+    const gap=point.item.face?12+Math.min(innerWidth,innerHeight*2)*.052:14
+    // Keep the same side for neighbouring spines regardless of title length.
+    const flip=point.x>clamp(innerWidth-385,innerWidth*.5,innerWidth*.71)
+    const x=flip?point.x-gap-width:point.x+gap
+    node.style.left=clamp(x,10,Math.max(10,innerWidth-width-10))+'px'
+    node.style.top=clamp(point.y-height/2,10,Math.max(10,innerHeight-height-10))+'px'
+  }
+  useLayoutEffect(()=>{anchor.current=tip;place()},[tip])
+  const mounted=!!tip
+  useLayoutEffect(()=>{
+    if(!mounted)return
+    const observer=new ResizeObserver(place)
+    observer.observe(box.current)
+    window.addEventListener('resize',place)
+    return ()=>{observer.disconnect();window.removeEventListener('resize',place)}
+  },[mounted])
+  if(!tip)return null
+  const album=catalog.get(tip.item.id)
+  return el('div',{ref:box,className:tip.leaving?'tip-out':'tip','aria-hidden':true},
+    !tip.fan&&el('img',{src:cover(album),alt:''}),
+    el('div',{className:'tip-caption'},el('strong',null,album.title),el('span',null,album.artist)))
 })
 
 function Remove({confirm}){
@@ -134,8 +177,8 @@ function Spines({cells,j,announce,inspect,grab}){
   const leave=()=>{last.current=null;announce(null)}
   return el('button',{className:'hit dense','aria-label':title(cells[0].item),
     style:percent({...first,left,width:right-left}),
-    onPointerMove:e=>{if(e.pointerType!=='touch')position(e)},
-    onPointerDown:e=>grab(e,position(e)),onPointerLeave:leave,onBlur:leave,
+    onPointerDown:e=>grab(e,position(e)),onBlur:leave,
+    onPointerLeave:e=>{if(e.pointerType==='touch')leave()},
     onFocus:e=>{if(e.currentTarget.matches(':focus-visible'))position(e,current.current)},
     onKeyDown:e=>{
       if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
@@ -155,7 +198,7 @@ export function Room({storage}){
   const [panel,setPanel]=useState(null),[expanded,expand]=useState(false)
   const [q,setQ]=useState(''),[format,setFormat]=useState('')
   const [active,setActive]=useState(null),[drag,setDrag]=useState(null)
-  const peek=useRef(),[note,setNote]=useState(null)
+  const fan=useRef(),peek=useRef(),[note,setNote]=useState(null)
   const [slice,setSlice]=useState(40)
   const canvas=useRef(),stage=useRef(),viewport=useRef(),view=useRef(),input=useRef(),closeButton=useRef()
   const revealFrame=useRef(),revealTimer=useRef()
@@ -166,17 +209,17 @@ export function Room({storage}){
   const pages=pageCount(rows)
   const valid=drag?.plan
   const moving=!!drag
-  const prior=useRef({page,pages}),handle=useRef()
+  const prior=useRef({page,pages,geometry:state.geometry}),handle=useRef()
   const left=dailyLimit-state.dailyCount,threshold=goal(pages)
   const overflow=rows[page*3+2].slice(deskSize)
-  const transition=useRef(null)
+  const transition=useRef(null),dragTransition=useRef(null),instantPage=useRef(null)
   const vacant=rows.slice(3*page,3*page+3).every(row=>!row.length)
   const allowed=React.useMemo(()=>{
     if(!drag)return []
     if(drag.item.format!=='LP')return [2]
     return [0,1].filter(j=>used(rows[page*3+j].filter(i=>i.uid!==drag.item.uid))+footprint(drag.item)<=span+.0001)
   },[drag?.item,page,rows])
-  useCabinetSwipe(viewport,stage,d=>go(page+d),!!(panel||active||moving))
+  useCabinetSwipe(viewport,stage,goRelative,!!(panel||active||moving),()=>transition.current?.running)
   const current=active&&locate(rows,active.uid)
   const a=active&&catalog.get(active.id)
   function notify(text,undo=null){
@@ -190,23 +233,32 @@ export function Room({storage}){
   }
   function announce(item,screen){
     cancelReveal()
-    view.current?.highlight(item?.uid)
+    if(!screen?.fan)view.current?.highlight(item?.uid)
     peek.current?.(item?{item,...screen}:null)
   }
   function search(mode='catalog',open=false){
     expand(open||mode!=='catalog')
     announce(null);setNote(null);setPanel(mode);setQ('');setSlice(40)
   }
-  function go(p){
-    if(transition.current?.playState==='running')return true
-    if(p<0||p>=pages||p===page)return false
+  function goRelative(direction){
+    const track=transition.current,snapshot=collection.get()
+    const p=track?.running?cabinetTarget(track.axis.position,snapshot.page,direction,pageCount(snapshot.rows)):snapshot.page+direction
+    return go(p)
+  }
+  function go(p,instant=false){
+    const currentPage=collection.get().page
+    const valid=p>=0&&p<pageCount(collection.get().rows)&&p!==currentPage
+    if(moving&&dragTransition.current?.playState==='running')return true
+    if(!valid){if(instant&&p===currentPage)transition.current?.settle();return !!transition.current?.running}
+    instantPage.current=instant?p:null
+    fan.current?.reset()
     announce(null)
     if(drag)setDrag({...drag,plan:null,row:null})
     collection.apply({type:'page',page:p})
     return true
   }
   function expandCabinet(){
-    if(transition.current?.playState==='running')return
+    if(transition.current?.running||dragTransition.current?.playState==='running')return
     if(page<pages-1){go(page+1);return}
     const result=collection.apply({type:'expand'})
     if(result.error){notify('До следующего шкафа · '+count+' / '+threshold);return}
@@ -239,6 +291,7 @@ export function Room({storage}){
     else setActive(prev=>({...prev,...fields}))
   }
   function inspect(item,point){
+    transition.current?.settle()
     scroll.current=viewport.current.scrollLeft
     restore.current=document.activeElement
     announce(null);setPanel(null);setActive(item);setNote(null)
@@ -282,6 +335,7 @@ export function Room({storage}){
   }
   function grab(e,item,fromCatalog=false){
     if(e.button!==0||!e.isPrimary||moving||active)return
+    if(transition.current?.running){if(!fromCatalog)return;transition.current.settle()}
     last.current=null
     const point={item,x:e.clientX,y:e.clientY,id:e.pointerId,fromCatalog,adding:!owned.has(item.id)}
     pending.current=point
@@ -344,15 +398,27 @@ export function Room({storage}){
     commit({type:adding?'add':'move',item:t.item,r:t.row,x:t.x})
   }
   useLayoutEffect(()=>{
-    try{view.current=new RoomView(canvas.current,null,()=>setFallback(true))}
+    try{view.current=new RoomView(canvas.current,null,()=>setFallback(true));transition.current=new CabinetTrack(stage.current,view.current)}
     catch(error){console.warn('WebGL unavailable',error);setFallback(true)}
     return ()=>{
       cancelReveal();clearTimeout(timer.current);clearTimeout(pending.current?.delay)
+      transition.current?.cancel()
+      dragTransition.current?.cancel()
       view.current?.destroy();view.current=null
     }
   },[])
   useLayoutEffect(()=>{
+    if(!view.current||fallback||active||panel||moving)return
+    const input=installFan({stage:stage.current,view:view.current,rows:rows.slice(page*3,page*3+3),
+      announce,grab,inspect,busy:()=>!!pending.current||transition.current?.running||dragTransition.current?.playState==='running'})
+    fan.current=input
+    return ()=>{input.dispose();fan.current=null}
+  },[rows,page,fallback,!!active,!!panel,moving])
+  useLayoutEffect(()=>{
     const v=viewport.current
+    // Maintain the existing pan throughout the virtual strip. This also
+    // avoids a horizontal jump on narrow screens that can pan inside a room.
+    if(page!==prior.current.page&&canTravel())return
     const center=()=>{v.scrollLeft=(v.scrollWidth-v.clientWidth)/2}
     if(!active&&scroll.current!=null){
       v.scrollLeft=scroll.current
@@ -364,14 +430,29 @@ export function Room({storage}){
       return ()=>window.removeEventListener('resize',center)
     }
   },[page,active?.uid,!!count])
+  function canTravel(){
+    return !!(transition.current&&view.current?.canvas.dataset.ready&&!fallback&&!moving&&!active&&instantPage.current!==page&&!matchMedia('(prefers-reduced-motion: reduce)').matches)
+  }
   useLayoutEffect(()=>{
     // An external-store update can render before the batched drag/dialog cleanup.
     // Consume the landing only once the new mesh can actually be inserted.
     if(arrive.current&&(moving||active))return
+    const before=prior.current, changed=page!==before.page,track=transition.current
+    const geometryChanged=state.geometry!==before.geometry
+    prior.current={page,pages,geometry:state.geometry}
     if(view.current)view.current.reduce=matchMedia('(prefers-reduced-motion: reduce)').matches
-    if(page!==prior.current.page)transition.current=slide(stage.current,view.current,Math.sign(page-prior.current.page))
-    prior.current={page,pages}
+    if(changed&&canTravel()&&(!track.running||!geometryChanged)&&!arrive.current){
+      if(dragTransition.current?.playState==='running')dragTransition.current.cancel()
+      track.to(before.page,page,visible)
+      return
+    }
+    if(track?.running&&canTravel()&&!geometryChanged&&!arrive.current)return
+    track?.cancel()
+    instantPage.current=null
+    if(changed&&moving)dragTransition.current=slideHeldAlbum(stage.current,view.current,Math.sign(page-before.page))
+    else if(!moving&&dragTransition.current?.playState==='running')dragTransition.current.cancel()
     view.current?.populate(visible,page,drag?.item.uid||current?.item.uid,arrive.current)
+    view.current?.preloadCabinets(visible,page)
     if(arrive.current){
       const placed=locate(rows,arrive.current)
       const container=viewport.current
@@ -383,7 +464,7 @@ export function Room({storage}){
     arrive.current=null
     if(!moving&&!active)view.current?.show(null)
   // Ratings and notes change the saved rows but leave every mesh untouched.
-  },[state.geometry,drag?.plan,page,moving,active?.uid])
+  },[state.geometry,drag?.plan,page,moving,active?.uid,fallback])
   useLayoutEffect(()=>{
     if(active)closeButton.current?.focus({preventScroll:true})
   },[!!active])
@@ -460,8 +541,8 @@ export function Room({storage}){
         e.preventDefault();dismiss();if(!panel)search();return
       }
       if(!active&&!panel&&e.target.tagName!=='SELECT'){
-        if(e.key==='PageDown')go(page+1)
-        if(e.key==='PageUp')go(page-1)
+        if(e.key==='PageDown')goRelative(1)
+        if(e.key==='PageUp')goRelative(-1)
       }
     }
     const handlers={pointermove:move,pointerup:up,pointercancel:abort,blur:abort,keydown}
@@ -519,7 +600,8 @@ export function Room({storage}){
         }
         if(fallback&&item.face)style.backgroundImage='url("'+cover(catalog.get(item.id))+'")'
         if(fallback&&!item.face){style.width='max(4px, .18%)';style.backgroundColor=catalog.get(item.id).edge[5]}
-        return el('button',{key:item.uid,className:'hit',style,'aria-label':title(item)+' · '+fmt(item.format),
+        const normal=()=>!fan.current?.owns()&&(fallback||item.face||![cells[s.index-1],cells[s.index+1]].some(c=>c&&!c.item.face&&Math.abs(c.x-s.x)<16))
+        return el('button',{key:item.uid,className:'hit',style,'data-face':item.face?item.uid:undefined,'aria-label':title(item)+' · '+fmt(item.format),
           onContextMenu:e=>e.preventDefault(),
           onPointerDown:e=>grab(e,item),
           onKeyDown:e=>{
@@ -528,8 +610,8 @@ export function Room({storage}){
             const neighbour=e.key==='ArrowLeft'?e.currentTarget.previousElementSibling:e.currentTarget.nextElementSibling
             if(neighbour?.classList.contains('hit'))neighbour.focus()
           },
-          onPointerEnter:e=>{if(!moving&&!panel&&!active&&e.pointerType!=='touch'){const b=e.currentTarget.getBoundingClientRect();announce(item,{x:b.left+b.width/2,y:b.top+b.height/2})}},
-          onPointerLeave:()=>announce(null),
+          onPointerEnter:e=>{if(normal()&&!moving&&!panel&&!active&&e.pointerType!=='touch'){const b=e.currentTarget.getBoundingClientRect();announce(item,{x:b.left+b.width/2,y:b.top+b.height/2})}},
+          onPointerLeave:()=>{if(normal())announce(null)},
           onFocus:e=>{if(!moving&&e.target.matches(':focus-visible')){
             const b=e.target.getBoundingClientRect()
             announce(item,{x:b.x+b.width/2,y:b.y+20})
@@ -563,7 +645,7 @@ export function Room({storage}){
       el('button',{className:'preview',onPointerDown:e=>grab(e,id,true),onClick:e=>{if(!e.detail)inspect(id)},'aria-label':'Открыть '+a.title},
         el('img',{src:cover(a),draggable:false,alt:'',loading:'lazy'})),
       el('button',{className:'text',onClick:()=>inspect(id)},el('strong',null,a.title),el('small',null,a.artist+' · '+a.year+' · '+fmt(id.format)+(item?' · '+label(r):''))),
-      el('button',{className:'round',onClick:()=>{if(panel==='drawer')inspect(item);else if(item){setPanel(null);go(pageOf(r));reveal(item,r)}else commit({type:'add',item:id})},
+      el('button',{className:'round',onClick:()=>{if(panel==='drawer')inspect(item);else if(item){setPanel(null);go(pageOf(r),true);reveal(item,r)}else commit({type:'add',item:id})},
         'aria-label':item?'Уже в коллекции · показать '+a.title:'Добавить '+a.title,title:item?'Показать в коллекции':'Добавить '+destination(id)},icon(item?'right':'plus',18)))
   }
   function reveal(item,r){
@@ -629,12 +711,12 @@ export function Room({storage}){
       !moving&&el('button',{className:'library',onClick:()=>search('mine'),'aria-label':'Коллекция '+count,title:'Коллекция'},icon('list',18),el('b',null,'Мои · '+count)),
       moving&&drag.manual&&el('div',{className:'versions',style:{'--part':formats.indexOf(drag.item.format)}},...formats.map(f=>
         el('button',{key:f,'aria-pressed':f===drag.item.format,onClick:()=>centerItem(f===drag.item.format?drag.item:fresh(catalog.get(drag.item.id),f,drag.item),drag.adding)},fmt(f)))),
-      pages>1&&el('button',{'aria-label':'Предыдущий шкаф',disabled:!page,onClick:()=>go(page-1)},icon('left',16)),
+      pages>1&&el('button',{'aria-label':'Предыдущий шкаф',disabled:!page,onClick:()=>goRelative(-1)},icon('left',16)),
       pages>1&&el('div',{className:'dots'},...Array.from({length:Math.min(pages,5)},(_,k)=>{
         const i=k+clamp(page-2,0,Math.max(0,pages-5))
         return el('button',{key:i,'aria-label':'Шкаф '+(i+1),'aria-current':page===i,onClick:()=>go(i)})
       })),
-      pages>1&&el('button',{'aria-label':'Следующий шкаф',disabled:page+1>=pages,onClick:()=>go(page+1)},icon('right',16)),
+      pages>1&&el('button',{'aria-label':'Следующий шкаф',disabled:page+1>=pages,onClick:()=>goRelative(1)},icon('right',16)),
       !moving&&page===pages-1&&el('span',{className:'progress',title:'До следующего шкафа'},
         count>=threshold?'Шкаф доступен':el(React.Fragment,null,el('span',null,'Новый шкаф'),count+' / '+threshold,
           el('i',{style:{'--progress':(100*count/threshold)+'%'}}))),

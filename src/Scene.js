@@ -1,8 +1,10 @@
 import * as THREE from 'three'
 import {frame,rack,desk,units,modules,shelfY,speakerContact,revision} from './Dimensions.js'
 import {environment,release} from './Environment.js'
+import {FanLayer} from './FanLayer.js'
+import {poseFan,openMs,closeMs} from './Fan.js'
 import {Workshop} from './Models.js'
-import {layout,clamp,sizes,smallY,deskAngle,alongDesk,columnX} from './collection.js'
+import {layout,clamp,sizes,smallY,deskAngle,alongDesk,columnX,catalog} from './collection.js'
 
 export const {width:W,height:H,eye,distance:frontZ}=frame
 export const base=eye+H/2-frame.offset
@@ -136,7 +138,8 @@ export class RoomView{
     this.overlay=lightScene(true)
     this.ortho=new THREE.OrthographicCamera(-W/2,W/2,H/2,-H/2,1,3000)
     this.ortho.position.z=1600
-    this.models=new Workshop(()=>this.wake())
+    this.textureEpoch=0
+    this.models=new Workshop(()=>{this.textureEpoch++;this.layer?.restore();this.wake()})
     this.abort=new AbortController()
     this.ready=environment(this.renderer,this.abort.signal).then(root=>{
       if(this.disposed){release(root);return}
@@ -165,6 +168,8 @@ export class RoomView{
     this.onMotion=()=>{this.reduce=this.motion.matches;this.wake()}
     this.motion.addEventListener?.('change',this.onMotion)
     this.resize=new ResizeObserver(()=>{
+      this.layer?.dispose()
+      this.layer=null
       const rect=canvas.getBoundingClientRect()
       // Expand only the margins on tall screens. The 2:1 stage remains the
       // interaction coordinate system with exactly the Blender projection.
@@ -184,6 +189,7 @@ export class RoomView{
     if(!this.frame&&!this.disposed)this.frame=requestAnimationFrame(t=>this.draw(t))
   }
   populate(rows,page,hold,arriving){
+    if(this.fan)this.endFan(true)
     const keep=new Set()
     for(let j=0;j<3;j++){
       const slots=layout(rows[3*page+j]||[])
@@ -233,6 +239,10 @@ export class RoomView{
       this.removeItem(n)
       this.items.delete(id)
     }
+    if(this.layer&&keep.size<128){
+      this.layer.dispose()
+      this.layer=null
+    }
     const landing=this.items.get(arriving)
     if(landing){
       landing.needsRoom=!!landing.flight||[...this.items.values()].some(n=>n.row===landing.row&&n.glide<1)
@@ -245,16 +255,100 @@ export class RoomView{
   }
   renderNow(){
     this.renderer.clear()
-    this.renderer.render(this.scene,this.camera)
+    if(this.layer?.room)this.layer.render(this.renderer,this.camera)
+    else this.renderer.render(this.scene,this.camera)
   }
-  snapshot(){
+  snapshot(render=true){
     // Copy in the same task as rendering. WebGL need not preserve its buffer.
     const copy=document.createElement('canvas')
     copy.width=this.canvas.width
     copy.height=this.canvas.height
-    this.renderNow()
+    if(render)this.renderNow()
     copy.getContext('2d').drawImage(this.canvas,0,0)
     return copy
+  }
+  // Render a real cabinet at rest for the moving strip. Temporary reduced
+  // motion seats newly populated meshes in the capture only. Interactive
+  // dynamics continue to use the user's actual motion setting.
+  renderCabinet(rows,page){
+    const previous=this.reduce
+    this.reduce=true;this.capturing=true
+    try{
+      this.highlight(null);this.show(null);this.populate(rows,page)
+      if(this.frame)cancelAnimationFrame(this.frame)
+      this.frame=null
+      this.draw(performance.now())
+    }finally{this.reduce=previous;this.capturing=false}
+  }
+  cabinetSnapshot(rows,page){
+    this.renderCabinet(rows,page)
+    return this.snapshot(false)
+  }
+  preloadCabinets(rows,page){
+    // Warm the covers just beyond the current cabinet, without creating
+    // models or traversing a user's entire collection.
+    for(let r=Math.max(0,(page-1)*3);r<Math.min(rows.length,(page+2)*3);r++){
+      for(const item of rows[r]||[]){const a=catalog.get(item.id);if(a)this.models.texture(a.id)}
+    }
+  }
+  primeFan(group){
+    // Upload only the nearby print maps during dwell, before motion starts.
+    for(const cell of group){
+      const print=this.items.get(cell.item.uid)?.body.userData.print
+      if(print?.material.map.image)this.renderer.initTexture?.(print.material.map)
+    }
+  }
+  beginFan(plan,selected,onOpen){
+    if(this.fan||plan.some(({cell})=>{
+      const n=this.items.get(cell.item.uid)
+      return !n||n.glide<1||n.arrival<1
+    }))return false
+    const members=new Map(),exposed=new Set()
+    for(const target of plan){
+      const id=target.cell.item.uid,node=this.items.get(id)
+      members.set(id,{...target,body:node.body,accent:axis(0)})
+      for(const uid of node.neighbours)exposed.add(uid)
+    }
+    this.hot=null
+    this.fan={nodes:plan.map(t=>[t.cell.item.uid,this.items.get(t.cell.item.uid)]),members,exposed,progress:0,selected,onOpen,closing:false}
+    this.wake()
+    return true
+  }
+  endFan(immediate=false){
+    if(!this.fan)return
+    this.fan.closing=true
+    this.fan.lastTime=null
+    if(immediate){
+      this.layer?.restore()
+      this.fan=null
+    }
+    this.wake()
+  }
+  // Intersect only the live sleeves. Their six faces and depth determine
+  // which overlapping print actually owns the pixel, including at the tips.
+  fanPick(x,y){
+    if(!this.fan)return
+    const ray=this.picker??=new THREE.Raycaster()
+    ray.ray.origin.copy(this.camera.position)
+    ray.ray.direction.set(x,base-eye-y,-frontZ).normalize()
+    let best=Infinity,uid
+    for(const [id,{body}] of this.fan.members){
+      const hit=ray.intersectObject(body,true)[0]
+      if(hit&&hit.distance<best){best=hit.distance;uid=id}
+    }
+    return uid
+  }
+  fanBounds(){
+    let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity
+    const p=new THREE.Vector3()
+    for(const {body} of this.fan.members.values()){
+      for(const x of [-157.5,157.5])for(const y of [-157.5,157.5])for(const z of [-1.5,1.5]){
+        const v=project(p.set(x,y,z).applyMatrix4(body.matrixWorld))
+        left=Math.min(v.x,left);right=Math.max(v.x,right)
+        top=Math.min(v.y,top);bottom=Math.max(v.y,bottom)
+      }
+    }
+    return {left,right,top,bottom}
   }
   highlight(id){this.hot=id;this.wake()}
   show(item,kind,at={x:0,y:0}){
@@ -279,7 +373,25 @@ export class RoomView{
     const dt=now-this.time>80?1/60:clamp((now-this.time)/1000,.001,.04)
     this.time=now
     let moving=false
-    for(const [id,n] of this.items){
+    const fan=this.fan
+    if(fan){
+      const goal=fan.closing?0:1
+      const elapsed=fan.lastTime==null?dt*1000:clamp(now-fan.lastTime,0,55)
+      fan.progress=this.reduce?goal:clamp(fan.progress+elapsed*(fan.closing?-1/closeMs:1/openMs),0,1)
+      fan.lastTime=now
+      if(fan.progress!==goal)moving=true
+      if(!fan.progress)this.fan=null
+    }
+    // Prepare the copy pass once during initial render, never on a hover frame.
+    if(!this.capturing&&!this.layer&&this.room&&this.items.size>=128&&this.renderer.copyFramebufferToTexture){
+      this.layer=new FanLayer(lightScene(),this.canvas.width,this.canvas.height)
+      this.layer.prepare(this.renderer)
+    }
+    const cache=this.layer&&this.fan&&fan.progress>.43&&!this.fore
+    if(!cache)this.layer?.restore()
+    const frozen=this.layer?.room
+    let stable=true
+    for(const [id,n] of frozen?fan.nodes:this.items){
       const z=this.hot===id?(n.small?16:n.face?9:34):0
       const pull=this.reduce?z:Math.max(0,spring(n.hover,z,dt))
       n.glide=this.reduce?1:Math.min(1,n.glide+dt/.255)
@@ -320,14 +432,33 @@ export class RoomView{
       if(!n.small)n.shadow.position.set(n.x+gap,.33+floorY,n.dest.z+pull*.35+(n.face?-n.h*Math.sin(n.dest.tilt)/2:0))
       // Dense rows hide the two 315 mm sides, but reveal them as soon as
       // a sleeve comes forward or one of its neighbours leaves.
-      const compact=n.interior&&n.arrival===1&&n.glide===1&&!pull&&(!this.hot||!n.neighbours.includes(this.hot))
+      const leaf=this.fan?.members.get(id)
+      if(leaf){
+        const target=fan.selected===id?1:0
+        const accent=this.reduce?target:spring(leaf.accent,target,dt,480,38)
+        poseFan(n.body,leaf,fan.progress,accent)
+        if(!this.reduce&&leaf.accent.v)moving=true
+      }
+      if(leaf||n.exposed)this.models.expose(n,!!leaf&&fan.progress>.43)
+      const compact=!leaf&&!this.fan?.exposed.has(id)&&n.interior&&n.arrival===1&&n.glide===1&&!pull&&(!this.hot||!n.neighbours.includes(this.hot))
       if(!n.face)for(const part of n.body.children)part.visible=!!(!compact||part.userData.spine||n.row===1&&part.userData.top)
-      n.shadow.visible=n.arrival>.7&&!compact
-      if(n.glide<1||n.arrival<1||(!this.reduce&&(n.hover.x!==z||n.hover.v!==0)))moving=true
+      n.shadow.visible=n.arrival>.7&&!compact&&(!leaf||fan.progress<.43)
+      if(n.glide<1||n.arrival<1||(!this.reduce&&(n.hover.x!==z||n.hover.v!==0))){
+        moving=true
+        stable=false
+      }
     }
     const r=this.renderer
     r.clear()
-    r.render(this.scene,this.camera)
+    if(cache&&stable){
+      if(!frozen)this.layer.freeze(r,this.scene,this.camera,fan)
+      this.layer.render(r,this.camera)
+    }else r.render(this.scene,this.camera)
+    if(fan?.progress===1&&fan.onOpen&&!fan.closing){
+      const notify=fan.onOpen
+      fan.onOpen=null
+      notify(this.fanBounds())
+    }
     if(this.room&&!this.canvas.dataset.ready)this.canvas.dataset.ready="true"
     const f=this.fore
     if(f){
@@ -363,6 +494,7 @@ export class RoomView{
     if(moving)this.wake()
   }
   destroy(){
+    this.layer?.dispose()
     this.disposed=true
     this.motion.removeEventListener?.('change',this.onMotion)
     this.resize.disconnect()

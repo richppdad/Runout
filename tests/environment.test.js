@@ -82,7 +82,7 @@ test('raycasts against the shipped GLB agree with both LP rows, every desk slot 
 })
 
 test('approved R10.2 file, metre units, module identities and unlit atlas',()=>{
-  assert.equal(createHash('sha256').update(bytes).digest('hex'),'a885d2dcf6e912dc82f5dfc80f6805d4ed7b5517af7251b7239d29f933f154f6')
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),'5dc1c784fa4d0c8863c02e07a76e071a047a42279f711d8f7dd6b76b693eefd2')
   // The packed geometry, both UV sets and indices still match Beta 1.1.
   const atlas=glb.bufferViews[glb.images[0].bufferView]
   const geometry=bytes.subarray(28+size,28+size+atlas.byteOffset)

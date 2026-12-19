@@ -136,7 +136,9 @@ export class Workshop {
     const offset=detail?1.58:1.5
     const print=this.print(a.id,true)
     this.plane(g,print,0,0,offset,315,315)
-    this.plane(g,print,0,0,-offset,315,315).rotation.y=Math.PI
+    const reverse=this.plane(g,print,0,0,-offset,315,315)
+    reverse.rotation.y=Math.PI
+    if(!detail)g.userData.print=reverse
     const spine=this.plane(g,edge,157.5,0,0,3,315)
     spine.rotation.y=Math.PI/2
     spine.userData.spine=true
@@ -202,6 +204,29 @@ export class Workshop {
     else if(item.format==='CD')this.jewel(g,a,detail)
     else this.cassette(g,a,detail)
     return g
+  }
+  // Use the existing cover map on the same sleeve, with a soft falloff
+  // from its exposed fold into the shaded gap. Shared materials stay intact.
+  expose(node,open){
+    if(!!node.exposed===open)return
+    if(open){
+      const face=node.body.userData.print
+      node.exposed={face,material:face.material,geometry:face.geometry}
+      face.geometry=this.get('fan paper',()=>{
+        const g=new THREE.PlaneGeometry()
+        const edge=new THREE.Color(0xf9e8d2),inside=new THREE.Color(0xaa9178)
+        g.setAttribute('color',new THREE.Float32BufferAttribute(
+          [edge,inside,edge,inside].flatMap(c=>c.toArray()),3))
+        return g
+      })
+      const map=face.material.map
+      face.material=this.get('fan:'+map.name,()=>new THREE.MeshBasicMaterial({map,vertexColors:true}))
+    }else{
+      const {face,material,geometry}=node.exposed
+      face.material=material
+      face.geometry=geometry
+      node.exposed=null
+    }
   }
   dispose(){
     this.cache.forEach(m=>m.dispose())
