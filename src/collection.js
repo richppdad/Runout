@@ -7,12 +7,12 @@ export const cover = a => resource('covers/'+a.id+'.jpg')
 export const material = file => resource('materials/'+file+'.webp')
 export const sizes = {LP:[315,315,3],CD:[142,125,10.4],'Кассета':[100.4,63.1,12]}
 export const formats = Object.keys(sizes)
-export const width=rack.width, span=width-48, pitch=rack.pitch, headroom=rack.clearance, smallY=desk.height
+export const width=rack.width, span=width-2*rack.sideInset, pitch=rack.pitch, headroom=rack.clearance, smallY=desk.height
 export const empty=()=>[[],[],[]]
 export const key='runout.collection.5'
 export const smallRow=r=>r%3===2
 export const pageOf=r=>Math.floor(r/3)
-export const footprint = i => i.face?sizes[i.format][0]+22:sizes[i.format][2]+.115
+export const footprint = i => i.face?sizes[i.format][0]+rack.faceGap:sizes[i.format][2]+rack.spineGap
 export const used=row=>row.reduce((n,i)=>n+footprint(i),0)
 export const pageCount=rows=>Math.ceil(rows.length/3)
 export const clamp=(v,min,max)=>Math.min(max,Math.max(min,v))
@@ -30,7 +30,7 @@ function seed(id){
 }
 export const deskSize=desk.columns*desk.rows, columns=desk.columns, deskDepth=desk.depth, deskAngle=desk.angle
 export const columnX=slot=>(slot%columns-(columns-1)/2)*desk.cell
-export const alongDesk=slot=>desk.centre+(1-Math.floor(slot/columns))*desk.step
+export const alongDesk=slot=>desk.centre+((desk.rows-1)/2-Math.floor(slot/columns))*desk.step
 const goals=[15,35,60,100,150]
 export const goal=n=>goals[n-1]??150+50*(n-goals.length)
 const total=rows=>rows.reduce((n,row)=>n+row.length,0)
@@ -73,7 +73,7 @@ export function layout(row){
     shift=Math.min(shift,h*.15)
     const height=item.face?h:h-2.3*seed(item.uid+'h')
     const slot={item,x:x+step/2,w:item.face?w:t,h:height,d:item.face?t:w,step,index,
-      small:false,shift:shift*height/h,inset:36+depth*7+noise*.5}
+      small:false,shift:shift*height/h,inset:rack.inset+depth*rack.depthVariation+noise*rack.jitter}
     x+=step;remaining-=step
     return slot
   })

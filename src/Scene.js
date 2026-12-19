@@ -1,15 +1,15 @@
 import * as THREE from 'three'
-import {frame,rack,desk} from './Dimensions.js'
+import {frame,rack,desk,units,modules,shelfY,speakerContact,revision} from './Dimensions.js'
 import {environment,release} from './Environment.js'
 import {Workshop} from './Models.js'
-import {layout,pitch,clamp,sizes,smallY,deskAngle,alongDesk,columnX} from './collection.js'
+import {layout,clamp,sizes,smallY,deskAngle,alongDesk,columnX} from './collection.js'
 
 export const {width:W,height:H,eye,distance:frontZ}=frame
 export const base=eye+H/2-frame.offset
-export const planeFactor=frontZ/(frontZ+42)
+export const planeFactor=frontZ/(frontZ+rack.pointerInset)
 export function camera(){
   const fov=360/Math.PI*Math.atan(H/(2*frontZ))
-  const cam=new THREE.PerspectiveCamera(fov,W/H,2600,7900)
+  const cam=new THREE.PerspectiveCamera(fov,W/H,frame.near,frame.far)
   cam.position.set(0,eye,frontZ)
   cam.setViewOffset(W,H,0,eye+H/2-base,W,H)
   cam.updateMatrixWorld()
@@ -46,7 +46,8 @@ export function tableRect(slot,w=182,h=140,lift=0){
 export function tablePolygon(slot){
   const whole=slot===undefined
   const x=whole?0:columnX(slot),z=whole?desk.depth/2:alongDesk(slot)
-  const w=whole?1036:desk.cell/2-2,h=whole?desk.depth/2-3:desk.step/2-4
+  const w=whole?desk.halfSpan:desk.cell/2-desk.slotInsetX
+  const h=whole?desk.depth/2-desk.endInset:desk.step/2-desk.slotInsetZ
   const points=[[-w,-h],[w,-h],[w,h],[-w,h]].map(([dx,dz])=>{
     const p=project(tablePoint(x+dx,z+dz))
     return (50+100*p.x/W)+'% '+(100*p.y/H)+'%'
@@ -57,7 +58,7 @@ export function tableSlot(x,y){
   const k=(y-base+eye)/frontZ
   const along=(k*(frontZ-rack.back)-eye+smallY)/(sin+k*cos)
   const local=x*(frontZ-rack.back-along*cos)/frontZ
-  if(Math.abs(local)>1036||along<3||along>desk.depth-3)return -1
+  if(Math.abs(local)>desk.halfSpan||along<desk.endInset||along>desk.depth-desk.endInset)return -1
   const col=clamp(Math.floor(local/desk.cell+desk.columns/2),0,desk.columns-1)
   const row=clamp(Math.round((alongDesk(0)-along)/desk.step),0,desk.rows-1)
   return row*desk.columns+col
@@ -66,25 +67,25 @@ export function rest(slot){
   const {item,x,shift,h,w,d,small,inset}=slot
   if(small)return {...tablePoint(x,slot.along,d/2),angle:0,tilt:deskAngle-Math.PI/2}
   const angle=Math.asin(shift/h)
-  const tilt=item.face?-.42:0
+  const tilt=item.face?rack.faceTilt:0
   const halfH=(h*Math.cos(angle)*Math.cos(tilt)+w*Math.sin(angle)+d*Math.abs(Math.sin(tilt)))/2
   // Face-out sleeves rest with the top edge against the back panel.
-  const z=!item.face?-inset-d/2:rack.back+(d*Math.cos(tilt)-h*Math.sin(tilt))/2+.14
-  return {x:x-shift/2,y:halfH+.024,z,angle,tilt}
+  const z=!item.face?-inset-d/2:rack.back+(d*Math.cos(tilt)-h*Math.sin(tilt))/2+rack.wallGap
+  return {x:x-shift/2,y:halfH+rack.lift,z,angle,tilt}
 }
 export function hit(slot,j,cells=[]){
   const dst=rest(slot), {small,shift,h,step}=slot
   if(small)return tableRect(slot.item.slot??slot.index,slot.w+8,h+6,slot.d)
   if(slot.item.face){
     const edge=side=>project({x:slot.w/2,
-      y:dst.y-j*pitch+side*h/2*Math.cos(dst.tilt)-slot.d/2*Math.sin(dst.tilt),
+      y:dst.y+shelfY(j)+side*h/2*Math.cos(dst.tilt)-slot.d/2*Math.sin(dst.tilt),
       z:dst.z+side*h/2*Math.sin(dst.tilt)+slot.d/2*Math.cos(dst.tilt)})
     const a=edge(1),b=edge(-1)
     const x=project(dst).x
     return {left:50+100*(x-b.x)/W,width:200*b.x/W,top:100*a.y/H,height:100*(b.y-a.y)/H}
   }
   const factor=frontZ/(frontZ-dst.z-slot.d/2)
-  const mid=base-eye+(eye+pitch*j-dst.y)*factor
+  const mid=base-eye+(eye-shelfY(j)-dst.y)*factor
   const height=h*Math.cos(dst.angle)*factor
   let left=(dst.x-step/2)*factor,right=(dst.x+step/2)*factor
   if(!slot.item.face){
@@ -142,17 +143,19 @@ export class RoomView{
       this.room=root
       // The two speakers are optional modules. Their floor contacts follow
       // visibility and transforms, leaving the baked floor clean.
-      for(const [side,sign] of [['L',-1],['R',1]]){
-        const speaker=root.getObjectByName('Speaker-'+side)
-        const pad=this.models.shadow(speaker,155,292)
-        pad.scale.multiplyScalar(.001)
-        pad.position.set(1.216*sign,-.8117,.1)
+      const {x,y,z,width,depth}=speakerContact
+      for(const [index,name] of modules.speakers.entries()){
+        const speaker=root.getObjectByName(name)
+        const pad=this.models.shadow(speaker,width,depth)
+        // Child transforms here are local to a metre-based speaker mesh.
+        pad.scale.multiplyScalar(1/units.scale)
+        pad.position.set((index?x:-x)/units.scale,y/units.scale,z/units.scale)
       }
       this.scene.add(root)
       this.wake()
     }).catch(error=>{
       if(this.disposed)return
-      console.error('Runout R10.2',error)
+      console.error('Runout '+revision,error)
       onFailure?.()
     })
     this.items=new Map()
@@ -189,7 +192,7 @@ export class RoomView{
         if(id===hold)continue
         keep.add(id)
         const dest=rest(slot)
-        if(!slot.small)dest.y-=j*pitch
+        if(!slot.small)dest.y+=shelfY(j)
         let node=this.items.get(id)
         if(node&&(node.row!==j||node.face!==item.face||node.format!==item.format)){
           this.removeItem(node)
@@ -199,7 +202,7 @@ export class RoomView{
           const body=this.models.media(item)
           const shadow=this.models.shadow(this.scene,w,slot.small?h:d,slot.small)
           this.scene.add(body)
-          const shade=item.face&&!slot.small?this.models.plane(this.scene,this.models.print('haze',true,.68),dest.x,dest.y,-362.2,w*1.27,h*1.24):null
+          const shade=item.face&&!slot.small?this.models.plane(this.scene,this.models.print('haze',true,.68),dest.x,dest.y,rack.back+1.8,w*1.27,h*1.24):null
 
           node={body,shadow,shade,small:slot.small,format:item.format,row:j,face:item.face,start:dest.x,x:dest.x,dest,glide:1,
             hover:axis(0),arrival:arriving===id&&!this.reduce?0:1,h}
@@ -295,8 +298,8 @@ export class RoomView{
       // Seating is a translation along the sleeve depth. Finish the lift
       // before touching the inclined neighbours, including in reduced motion.
       const lift=n.small?pull*cos+travel*52:n.face?travel*12:n.needsRoom?2*smooth(clamp((travel-.77)/.23,0,1)):0
-      const floorY=n.small?smallY:-n.row*pitch
-      const seat=floorY+(n.h*Math.cos(n.angle)+3*Math.sin(n.angle))/2+.024
+      const floorY=n.small?smallY:shelfY(n.row)
+      const seat=floorY+(n.h*Math.cos(n.angle)+sizes.LP[2]*Math.sin(n.angle))/2+rack.lift
       n.body.position.set(n.x,(n.face?n.dest.y:seat)+lift,worldZ)
       if(n.flight){
         const sc=(frontZ-worldZ)/frontZ
@@ -308,7 +311,7 @@ export class RoomView{
         n.body.scale.setScalar(mix(1,n.flight.scale*sc,fly))
         if(!fly)n.flight=null
       }
-      if(!n.face)n.body.scale.y=n.body.scale.x*n.h/315
+      if(!n.face)n.body.scale.y=n.body.scale.x*n.h/sizes.LP[1]
       if(n.shade){
         n.shade.position.x=n.x
         n.shade.visible=n.arrival>.6

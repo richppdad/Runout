@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "revision": "R10.2",
+  "units": {"glb": "m", "scene": "mm", "scale": 1000, "angle": "rad"},
+  "frame": {"width": 3004, "height": 1502, "eye": 105, "distance": 6600, "offset": 337, "near": 2600, "far": 7900},
+  "rack": {
+    "width": 1960, "top": 0, "clearance": 318, "board": 28, "back": -364, "front": 6,
+    "endGap": 0.05, "sideInset": 24, "pointerInset": 42,
+    "faceGap": 22, "spineGap": 0.115, "inset": 36, "depthVariation": 7, "jitter": 0.5,
+    "faceTilt": -0.42, "wallGap": 0.14, "lift": 0.024
+  },
+  "desk": {
+    "width": 2080, "height": -482, "angle": 0.173, "depth": 670, "thickness": 27,
+    "sideInset": 4, "endInset": 3, "drawerPitch": 508,
+    "centre": 292, "step": 152, "cell": 188, "columns": 10, "rows": 3,
+    "slotInsetX": 2, "slotInsetZ": 4
+  },
+  "speakerContact": {"x": 1216, "y": -811.7, "z": 100, "width": 155, "depth": 292},
+  "modules": {
+    "floor": "Architecture", "drawers": ["Drawer-1", "Drawer-2", "Drawer-3", "Drawer-4"],
+    "speakers": ["Speaker-L", "Speaker-R"], "sides": "Stiles", "crown": "Crown",
+    "shelves": ["Shelf-1", "Shelf-2"], "desk": "Desk", "cabinet": "Case", "wall": "Wall"
+  },
+  "anchors": {"shelves": ["LP-1", "LP-2"], "slotPrefix": "Desk-"}
+}

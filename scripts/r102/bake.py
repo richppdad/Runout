@@ -3,18 +3,30 @@ import bpy, bmesh, argparse, sys, math, json, time
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from grain import apply_scale
+from contract import check_camera, check_mesh, levels
 from mathutils import Vector
 
 cli=argparse.ArgumentParser()
 cli.add_argument('--dir',type=Path,default=Path('build'))
 cli.add_argument('--size',type=int,default=4096)
 cli.add_argument('--samples',type=int,default=26)
+cli.add_argument('--check',action='store_true')
 cli.add_argument('--only-export',action='store_true')
 args=cli.parse_args(sys.argv[sys.argv.index('--')+1:])
 out=args.dir.resolve()
-out.mkdir(exist_ok=True,parents=True)
 s=bpy.context.scene
 assert s.get('Runout.R10') and bpy.app.background
+check_camera(s)
+for name in ['Writing top',*(f'Housed shelf | {level}' for level in levels)]:
+    if name not in s.objects:raise ValueError('Missing support: '+name)
+for obj in s.objects:
+    if obj.type=='MESH' and obj.name.startswith(('Housed shelf |','Writing top','Stile | solid walnut','Lime')):
+        points=[obj.matrix_world@Vector(corner) for corner in obj.bound_box]
+        check_mesh(obj.name,[(p.x,p.z,-p.y) for p in points])
+if args.check:
+    print('Blender camera and support geometry match environment.json')
+    sys.exit(0)
+out.mkdir(exist_ok=True,parents=True)
 for c in s.collection.children:
     if c.name.startswith('04'):c.hide_render=True
 assert not any(o.type=='MESH' and o.users_collection[0].name.startswith('04') and not o.users_collection[0].hide_render for o in s.objects)

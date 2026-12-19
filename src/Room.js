@@ -1,6 +1,7 @@
 import React from 'react'
 import {albums} from './albums.js'
-import {pitch,headroom,width,createCollection,dailyLimit,noteLimit,words,catalog,clamp,cover,formats,fresh,insertion,layout,load,locate,matches,pageCount,save,localDay,span,used,pageOf,smallRow,footprint,deskSize,goal} from './collection.js'
+import {rack,shelfY} from './Dimensions.js'
+import {sizes,headroom,width,createCollection,dailyLimit,noteLimit,words,catalog,clamp,cover,formats,fresh,insertion,layout,load,locate,matches,pageCount,save,localDay,span,used,pageOf,smallRow,footprint,deskSize,goal} from './collection.js'
 import {RoomView,W,H,base,hit,planeFactor,frontZ,tableSlot,tablePolygon} from './Scene.js'
 
 import {slide,clickSound,useCabinetSwipe} from './navigation.js'
@@ -258,15 +259,15 @@ export function Room({storage}){
     const box=viewport.current.getBoundingClientRect(), p=coord(x,y)
     const screenY=H/2-p.y
     const compact=item.format!=='LP'
-    const j=compact?2:screenY>base+14?1:0
-    const row=page*3+j,floor=base+j*pitch
+    const j=compact?2:screenY>base-rack.top+rack.board/2?1:0
+    const row=page*3+j,floor=base-shelfY(j)
     let cursor=compact?tableSlot(p.x,screenY):p.x/planeFactor
     const inside=x>=box.left&&x<=box.right&&y>=box.top&&y<=box.bottom&&
       (compact?cursor>=0:Math.abs(p.x)<=width/2&&screenY>=floor-headroom&&screenY<=floor)
     if(inside&&!item.face){
       // Invert the same sloped projection used for each pointer target.
       const rowCells=layout(rows[row].filter(i=>i.uid!==item.uid))
-      const t=clamp((floor-screenY)/315,0,1)
+      const t=clamp((floor-screenY)/sizes.LP[1],0,1)
       const near=rowCells.find(c=>c.x-c.shift*t>=cursor)??rowCells.at(-1)
       if(near)cursor+=t*near.shift
     }
@@ -496,7 +497,7 @@ export function Room({storage}){
     const ghost=valid?.r===r&&cells[valid.at]
     const ghostBox=ghost&&hit(ghost,j,cells)
     const dense=!fallback&&!compact&&cells.length>64&&cells.every(c=>!c.item.face)
-    const start=100*(base+pitch*j-headroom)/H
+    const start=100*(base-shelfY(j)-headroom)/H
     return el('section',{key:r,className:'shelf','aria-label':label(r)},
       !count&&j===0&&!moving&&el('button',{className:'ghost',onClick:()=>search(),'aria-label':'Добавь первый альбом'},
         el('span',{className:'ghostLP'}),el('span',{className:'paper'},el('b',null,icon('plus',24)),el('strong',null,'Добавь первый альбом'))),
