@@ -1,6 +1,6 @@
 // Headless integration check of React events in the saved HTML. WebGL and DOM are mocked.
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm')
-const html=fs.readFileSync('Runout-Beta-1.3.html','utf8')
+const html=fs.readFileSync('Runout-Beta-1.4.html','utf8')
 class Element{
  constructor(tag,doc,ns='http://www.w3.org/1999/xhtml'){
    this.nodeType=1;this.nodeName=this.tagName=tag.toUpperCase();this.ownerDocument=doc;this.namespaceURI=ns;this.children=[];this.events={};this.style={setProperty(k,v){this[k]=v}};this.attributes={}
@@ -42,6 +42,7 @@ const events={},store={},queued=[]
 Object.assign(ctx,{
  localStorage:{setItem(k,v){store[k]=v},getItem(k){return store[k]||null}},
  ResizeObserver:class {observe(){} disconnect(){}},
+ MutationObserver:class {observe(){} disconnect(){}},
  requestAnimationFrame(f){queued.push(f);return 1},cancelAnimationFrame(){},matchMedia(){return {matches:false}},
  addEventListener(k,fn){events[k]=fn},removeEventListener(k,fn){if(events[k]===fn)delete events[k]}
 })
@@ -64,23 +65,27 @@ const waitFrame=()=>{for(let i=0;i<75&&queued.length;i++)queued.shift()(i*16.7)}
 const snapshot=()=>JSON.parse(store['runout.collection.5'])
 async function test(){
  await settle(); waitFrame()
- assert.equal(all('ghost').length,1)
- await click(all('ghost')[0]);await click(by('Показать каталог'))
+ assert.equal(all('ghost').length,0)
+ assert.equal(all('emptyCabinet').length,0)
+ assert.ok(by('Добавить первый альбом'));assert.equal(by('Открыть поиск'),undefined)
+ assert.ok(by('Шкаф 1'));assert.ok(by('Предыдущий шкаф'));assert.ok(by('Следующий шкаф'))
+ await click(by('Добавить первый альбом'));await click(by('Показать каталог'))
  assert.equal(all('result').length,20)
  await click(by('Добавить Illmatic'))
  assert.equal(snapshot().rows[0][0].id,'24a2')
  assert.equal(snapshot().rows[0][0].face,false)
+ assert.ok(by('Открыть поиск'));assert.equal(by('Добавить первый альбом'),undefined)
  const hover={pointerType:'mouse',relatedTarget:null}
  await fire(all('hit')[0],'pointerover',hover)
  assert.equal(all('tip').length,1)
  await fire(all('hit')[0],'pointerout',hover)
  assert.equal(all('tip').length,0)
- await click(all('add')[0]);await click(by('Показать каталог'))
+ await click(by('Открыть поиск'));await click(by('Показать каталог'))
  assert.equal(by('Добавить Illmatic'),undefined)
  await click(by('Уже в коллекции · показать Illmatic'))
  assert.equal(snapshot().rows.flat().length,1)
  for(let name of ['Kid A','My Beautiful Dark Twisted Fantasy','The Low End Theory']){
-   await click(all('add')[0]);await click(by('Показать каталог'));await click(by('Добавить '+name))
+   await click(by('Открыть поиск'));await click(by('Показать каталог'));await click(by('Добавить '+name))
  }
  waitFrame()
  assert.equal(all('hit').length,4)
@@ -131,12 +136,13 @@ async function test(){
  assert.equal(snapshot().rows[1].length,0)
  await click(all('notice')[0].children.find(c=>c.tagName==='BUTTON'))
  assert.equal(snapshot().rows[1].length,1)
- await click(all('expand')[0]);assert.equal(snapshot().page,0)
+ await click(by('Открыть поиск'));await click(by('Показать каталог'));await click(all('tabs')[0].children[1]);
+ await click(by('Добавить шкаф'));events.keydown?.({key:'Escape',preventDefault(){}});await settle();assert.equal(snapshot().page,0)
  assert.equal(snapshot().unlockedShelves,1);assert.equal(all('hit').length,4)
- await click(all('add')[0]);await click(by('Показать каталог'))
+ await click(by('Открыть поиск'));await click(by('Показать каталог'))
  await move(all('preview')[4],650,700)
  assert.equal(snapshot().rows[1][1].id,'f9ac')
- await click(all('add')[0]);await click(by('Показать каталог'))
+ await click(by('Открыть поиск'));await click(by('Показать каталог'))
  await click(all('text')[6])
  await click(all('orientation')[0].children[1])
  await click(all('actions')[0].children[0])
@@ -148,7 +154,7 @@ async function test(){
  assert.equal(snapshot().rows[2].length,3)
  assert.equal(snapshot().rows.flat().length,6)
  assert.equal(snapshot().dailyCount,6)
- const catalog=async()=>{await click(all('add')[0]);await click(by('Показать каталог'))}
+ const catalog=async()=>{await click(by('Открыть поиск'));await click(by('Показать каталог'))}
  await catalog()
  await fire(all('preview')[8],'pointerdown',data)
  events.pointermove({...data,clientX:450,clientY:680});await settle()

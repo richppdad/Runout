@@ -6,6 +6,7 @@ import {RoomView,W,H,base,hit,planeFactor,frontZ,tableSlot,tablePolygon} from '.
 
 import {installFan} from './FanInput.js'
 import {CabinetTrack,cabinetTarget,slideHeldAlbum,clickSound,useCabinetSwipe} from './navigation.js'
+import {CabinetControls,cabinetIsEmpty,SearchTrigger,SearchQuota,CabinetExpansion} from './MinimalInterface.js'
 
 const el=React.createElement
 const {useState,useRef,useLayoutEffect,useEffect}=React
@@ -213,7 +214,7 @@ export function Room({storage}){
   const left=dailyLimit-state.dailyCount,threshold=goal(pages)
   const overflow=rows[page*3+2].slice(deskSize)
   const transition=useRef(null),dragTransition=useRef(null),instantPage=useRef(null)
-  const vacant=rows.slice(3*page,3*page+3).every(row=>!row.length)
+  const vacant=cabinetIsEmpty(rows,page)
   const allowed=React.useMemo(()=>{
     if(!drag)return []
     if(drag.item.format!=='LP')return [2]
@@ -259,10 +260,10 @@ export function Room({storage}){
   }
   function expandCabinet(){
     if(transition.current?.running||dragTransition.current?.playState==='running')return
-    if(page<pages-1){go(page+1);return}
+    if(page<pages-1){setPanel(null);go(page+1);return}
     const result=collection.apply({type:'expand'})
     if(result.error){notify('До следующего шкафа · '+count+' / '+threshold);return}
-    announce(null);clickSound();notify('Новый шкаф открыт')
+    setPanel(null);announce(null);clickSound();notify('Новый шкаф открыт')
   }
   function commit(action){
     const result=collection.apply(action)
@@ -580,8 +581,6 @@ export function Room({storage}){
     const dense=!fallback&&!compact&&cells.length>64&&cells.every(c=>!c.item.face)
     const start=100*(base-shelfY(j)-headroom)/H
     return el('section',{key:r,className:'shelf','aria-label':label(r)},
-      !count&&j===0&&!moving&&el('button',{className:'ghost',onClick:()=>search(),'aria-label':'Добавь первый альбом'},
-        el('span',{className:'ghostLP'}),el('span',{className:'paper'},el('b',null,icon('plus',24)),el('strong',null,'Добавь первый альбом'))),
       dense&&!moving&&el(Spines,{cells,j,announce,inspect,grab}),
       ...(dense||moving?[]:cells.map(s=>{
         const item=s.item
@@ -664,14 +663,16 @@ export function Room({storage}){
     return el('div',{className:'curtain',onPointerDown:e=>{if(e.target===e.currentTarget)dismiss()}},
       el('aside',{className:'catalog'+(full?' open':''),role:'dialog','aria-label':'Поиск по альбомам'},
         el('div',{className:'search glass'},el('span',{className:'brand'},panel==='drawer'?'Ящик':'Runout'),icon('search',19),el('input',{ref:input,placeholder:'Альбом или исполнитель',value:q,onKeyDown:e=>{if(e.key==='ArrowDown'||e.key==='Enter'){e.preventDefault();expand(true);if(full&&results.length&&e.key==='Enter'){const v=results[0];inspect(v.item||fresh(v.a,format||v.a.format))}}},onChange:e=>{setQ(e.target.value);setSlice(40)},'aria-label':'Поиск',autoComplete:'off'}),
-          el('button',{className:'end',type:'button',onClick:()=>full?dismiss():expand(true),'aria-label':full?'Закрыть поиск':'Показать каталог'},icon(full?'close':'down',17))),
+          el('button',{className:'end',type:'button',onClick:()=>full?dismiss():expand(true),'aria-label':full?'Закрыть поиск':'Показать каталог'},icon(full?'close':'down',17)),
+          el(SearchQuota,{left})),
         full&&el('div',{className:'matches glass'},
         panel!=='drawer'&&el('div',{className:'bar'},
           el('div',{className:'tabs',style:{'--part':panel==='mine'?1:0}},...['catalog','mine'].map((tab,i)=>el('button',{key:tab,className:panel===tab?'selected':'',onClick:()=>search(tab,true)},i?'Мои · '+count:'Каталог'))),
           panel==='catalog'&&el('label',{className:'formatLabel'},el('span',null,'Формат'),el('select',{className:'filters','aria-label':'Формат при добавлении',value:format,onChange:e=>setFormat(e.target.value)},...['',...formats].map(f=>el('option',{key:f,value:f},fmt(f)||'Авто'))))),
         el('div',{className:'results'},...results.slice(0,slice).map(result),
           !results.length&&el('p',null,panel==='mine'&&!count?'Коллекция пока пуста':'Ничего не найдено'),
-          results.length>slice&&el('button',{className:'secondary',onClick:()=>setSlice(slice+40)},'Показать ещё')))))
+          results.length>slice&&el('button',{className:'secondary',onClick:()=>setSlice(slice+40)},'Показать ещё')),
+        panel==='mine'&&el(CabinetExpansion,{count,threshold,pages,page,open:expandCabinet,icon}))))
   }
   function detail(){
     return el('div',{className:'detail',role:'dialog','aria-modal':true,'aria-label':a.title,onClick:e=>{if(e.target===e.currentTarget)dismiss()}},
@@ -703,30 +704,16 @@ export function Room({storage}){
         el('feDisplacementMap',{in:'SourceGraphic',in2:'flow',scale:9,xChannelSelector:'R',yChannelSelector:'G'}))),
     moving&&drag.manual&&el('div',{className:'cancelArea',onPointerDown:dismiss}),
     !panel&&!active&&el('header',null,el('span',{className:'wordmark'},'Runout'),
-      el('div',{className:'tools glass'},
-        !moving&&el('span',{className:'quota'+(left<=3?' low':''),role:'status',title:'Осталось добавлений до полуночи'},
-          left?'Сегодня ещё '+left:'Лимит на сегодня исчерпан'),
-        el('button',{className:'add',onClick:()=>moving?dismiss():search(),title:moving?'Отмена':'Поиск  ⌘ K','aria-label':moving?'Отмена':'Открыть поиск'},icon(moving?'close':'search',20)))),
-    !panel&&!active&&el('nav',{className:'dock glass'},
-      !moving&&el('button',{className:'library',onClick:()=>search('mine'),'aria-label':'Коллекция '+count,title:'Коллекция'},icon('list',18),el('b',null,'Мои · '+count)),
-      moving&&drag.manual&&el('div',{className:'versions',style:{'--part':formats.indexOf(drag.item.format)}},...formats.map(f=>
-        el('button',{key:f,'aria-pressed':f===drag.item.format,onClick:()=>centerItem(f===drag.item.format?drag.item:fresh(catalog.get(drag.item.id),f,drag.item),drag.adding)},fmt(f)))),
-      pages>1&&el('button',{'aria-label':'Предыдущий шкаф',disabled:!page,onClick:()=>goRelative(-1)},icon('left',16)),
-      pages>1&&el('div',{className:'dots'},...Array.from({length:Math.min(pages,5)},(_,k)=>{
-        const i=k+clamp(page-2,0,Math.max(0,pages-5))
-        return el('button',{key:i,'aria-label':'Шкаф '+(i+1),'aria-current':page===i,onClick:()=>go(i)})
-      })),
-      pages>1&&el('button',{'aria-label':'Следующий шкаф',disabled:page+1>=pages,onClick:()=>goRelative(1)},icon('right',16)),
-      !moving&&page===pages-1&&el('span',{className:'progress',title:'До следующего шкафа'},
-        count>=threshold?'Шкаф доступен':el(React.Fragment,null,el('span',null,'Новый шкаф'),count+' / '+threshold,
-          el('i',{style:{'--progress':(100*count/threshold)+'%'}}))),
-      !moving&&page===pages-1&&el('button',{className:'expand',onClick:expandCabinet,title:count>=threshold?'Открыть шкаф':'Следующий шкаф · '+count+' / '+threshold,'aria-label':'Добавить шкаф'},icon('plus',18))),
+      moving?el('div',{className:'tools glass'},el('button',{className:'add',onClick:dismiss,title:'Отмена','aria-label':'Отмена'},icon('close',20))):
+        el(SearchTrigger,{open:()=>search(),icon,empty:vacant})),
+    !panel&&!active&&el(CabinetControls,{page,pages,go,goRelative,icon}),
+    !panel&&!active&&drag?.manual&&el('div',{className:'placementFormats glass'},
+      el('div',{className:'versions',style:{'--part':formats.indexOf(drag.item.format)}},...formats.map(f=>
+        el('button',{key:f,'aria-pressed':f===drag.item.format,onClick:()=>centerItem(f===drag.item.format?drag.item:fresh(catalog.get(drag.item.id),f,drag.item),drag.adding)},fmt(f))))),
     panel&&list(),
     el('main',{ref:viewport,className:(page?'prev ':'')+(page+1<pages?'next':''),
       onPointerDown:e=>{if(drag?.manual&&(e.target===e.currentTarget||e.target===stage.current||e.target===canvas.current))dismiss()}},
       el('div',{className:'stage',ref:stage},el('canvas',{ref:canvas}),...shelfControls,
-        count>0&&vacant&&!active&&!moving&&!panel&&el('button',{className:'vacant',onClick:()=>search()},
-          'Шкаф '+(page+1)+' пока пуст',el('small',null,'Добавить альбом')),
         !moving&&!panel&&!active&&overflow.length>0&&el('button',{className:'drawer glass',onClick:()=>search('drawer')},'Ящик · '+overflow.length),
         drag?.manual&&el('button',{className:'handle',ref:handle,'aria-label':'Перетащить носитель',onPointerDown:take,
           style:fallback?(drag.item.format==='LP'?{width:'6px',backgroundColor:catalog.get(drag.item.id).edge[5]}:
