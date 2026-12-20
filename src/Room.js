@@ -1,7 +1,7 @@
 import React from 'react'
 import {albums} from './albums.js'
 import {rack,shelfY} from './Dimensions.js'
-import {sizes,headroom,width,createCollection,dailyLimit,noteLimit,words,catalog,clamp,cover,formats,fresh,insertion,layout,load,locate,matches,pageCount,localDay,span,used,pageOf,smallRow,footprint,deskSize,goal} from './collection.js'
+import {sizes,headroom,width,createCollection,dailyLimit,noteLimit,words,catalog,clamp,cover,formats,fresh,insertion,copyPlan,layout,load,locate,matches,pageCount,localDay,span,used,pageOf,smallRow,footprint,deskSize,goal} from './collection.js'
 import {RoomView,W,H,base,hit,planeFactor,frontZ,tableSlot,tablePolygon} from './Scene.js'
 
 import {installFan} from './FanInput.js'
@@ -200,19 +200,21 @@ export function Room({storage}){
   const [panel,setPanel]=useState(null),[expanded,expand]=useState(false)
   const [q,setQ]=useState(''),[format,setFormat]=useState('')
   const [active,setActive]=useState(null),[drag,setDrag]=useState(null)
+  const [draft,setDraft]=useState(null)
   const fan=useRef(),peek=useRef(),[note,setNote]=useState(null)
   const [slice,setSlice]=useState(40)
   const canvas=useRef(),stage=useRef(),viewport=useRef(),view=useRef(),input=useRef(),closeButton=useRef()
   const revealFrame=useRef(),revealTimer=useRef()
   const pending=useRef(),timer=useRef(),arrive=useRef(),restore=useRef(),last=useRef(),scroll=useRef(null)
-  const owned=React.useMemo(()=>{
-    const index=new Map()
+  const {owned,placed}=React.useMemo(()=>{
+    const here=new Map(),placed=new Set()
     rows.forEach((row,r)=>row.forEach(item=>{
-      if(!index.has(item.id)||pageOf(r)===page)index.set(item.id,{item,r})
+      placed.add(item.id)
+      if(pageOf(r)===page)here.set(item.id,{item,r})
     }))
-    return index
+    return {owned:here,placed}
   },[rows,page])
-  const count=owned.size
+  const count=placed.size
   const visible=drag?.plan?.rows||rows
   const pages=pageCount(rows)
   const valid=drag?.plan
@@ -224,11 +226,15 @@ export function Room({storage}){
   const vacant=cabinetIsEmpty(rows,page)
   const allowed=React.useMemo(()=>{
     if(!drag)return []
+    if(drag.intent.type==='copy'){
+      if(drag.intent.page!==page||!state.records.has(drag.item.id))return []
+      return (drag.item.format==='LP'?[0,1]:[2]).filter(j=>copyPlan(rows,drag.item,{page,r:page*3+j}))
+    }
     if(drag.item.format!=='LP')return [2]
     return [0,1].filter(j=>used(rows[page*3+j].filter(i=>i.uid!==drag.item.uid))+footprint(drag.item)<=span+.0001)
-  },[drag?.item,page,rows])
+  },[drag?.item,drag?.intent,page,rows,state.records])
   useCabinetSwipe(viewport,stage,goRelative,!!(panel||active||moving),()=>transition.current?.running)
-  const current=active&&locate(rows,active.uid)
+  const current=active&&!draft?locate(rows,active.uid):null
   const a=active&&catalog.get(active.id)
   function notify(text,undo=null){
     clearTimeout(timer.current)
@@ -261,7 +267,9 @@ export function Room({storage}){
     instantPage.current=instant?p:null
     fan.current?.reset()
     announce(null)
-    if(drag)setDrag({...drag,plan:null,row:null})
+    if((drag&&drag.intent.type!=='move')||(pending.current&&pending.current.intent.type!=='move')||draft){
+      dismiss()
+    }else if(drag)setDrag({...drag,plan:null,row:null})
     if(collection.apply({type:'page',page:p}).error)return false
     return true
   }
@@ -275,41 +283,43 @@ export function Room({storage}){
   }
   function commit(action){
     const result=collection.apply(action)
+    const albumId=action.item?.id??action.id
     if(result.error){
       if(drag||pending.current?.lifted)dismiss()
-      if(result.error!=='write')notify(errors[result.error])
+      if(result.error!=='write')notify(result.error==='duplicate'&&action.type==='copy'?'Этот альбом уже в этом шкафу':errors[result.error])
       return
     }
     const {arrival,r,undo}=result
     arrive.current=arrival
     scroll.current=null
-    setDrag(null);setActive(null);setPanel(null);announce(null)
+    setDrag(null);setActive(null);setDraft(null);setPanel(null);announce(null)
     pending.current=null
     const message={remove:'Убрано из коллекции',turn:'Разворот сохранён',format:'Формат изменён'}
     if(result.unlocked)clickSound()
-    const status=result.unlocked?'Открыт новый шкаф · '+label(r)+' · '+catalog.get(action.item.id).title:
+    const status=result.unlocked?'Открыт новый шкаф · '+label(r)+' · '+catalog.get(albumId).title:
       result.remaining===2?'Ещё 2 альбома — и откроется новый шкаф':
       result.remaining===1?'Ещё 1 альбом — и откроется новый шкаф':null
-    notify(status||message[action.type]||label(r)+' · '+catalog.get(action.item.id).title,()=>{
+    notify(status||message[action.type]||label(r)+' · '+catalog.get(albumId).title,()=>{
       if(collection.apply({type:'undo',token:undo}).error==='write')return
       setNote(null)
     })
   }
   function edit(fields){
     if(current)collection.apply({type:'edit',item:active,...fields})
-    else setActive(prev=>({...prev,...fields}))
+    else if(draft?.type==='copy')collection.apply({type:'edit',id:active.id,...fields})
+    else if(draft?.type==='add')setActive(prev=>({...prev,...fields}))
   }
-  function inspect(item,point){
+  function inspect(item,point,intent=null){
     transition.current?.settle()
     scroll.current=viewport.current.scrollLeft
     restore.current=document.activeElement
-    announce(null);setPanel(null);setActive(item);setNote(null)
+    announce(null);setPanel(null);setActive(item);setDraft(intent);setNote(null)
     view.current?.show(item,'view',point)
     view.current?.point(0,0)
   }
   function dismiss(){
     pending.current=null
-    announce(null);setActive(null);setPanel(null);setDrag(null)
+    announce(null);setActive(null);setDraft(null);setPanel(null);setDrag(null)
     view.current?.show(null)
     if(active)restore.current?.focus?.({preventScroll:true})
   }
@@ -317,7 +327,7 @@ export function Room({storage}){
     const rect=stage.current.getBoundingClientRect()
     return {x:((x-rect.left)/rect.width-.5)*W,y:(.5-(y-rect.top)/rect.height)*H}
   }
-  function target(item,x,y){
+  function target(item,x,y,intent=drag?.intent){
     const box=viewport.current.getBoundingClientRect(), p=coord(x,y)
     const screenY=H/2-p.y
     const compact=item.format!=='LP'
@@ -333,8 +343,15 @@ export function Room({storage}){
       const near=rowCells.find(c=>c.x-c.shift*t>=cursor)??rowCells.at(-1)
       if(near)cursor+=t*near.shift
     }
-    const plan=inside?insertion(rows,item,row,cursor):null
-    return {item,plan,row:inside?row:null,inside,x:cursor,manual:drag?.manual,adding:drag?.adding}
+    let plan=null
+    if(inside){
+      if(intent?.type==='copy'){
+        const snapshot=collection.get()
+        if(snapshot.page===intent.page&&snapshot.records.has(item.id))
+          plan=copyPlan(snapshot.rows,item,{page:intent.page,r:row,x:cursor})
+      }else plan=insertion(rows,item,row,cursor)
+    }
+    return {item,plan,row:inside?row:null,inside,x:cursor,manual:drag?.manual,intent}
   }
   function previewSlot(e){
     if(pending.current||!drag?.manual||e.pointerType==='touch')return
@@ -342,11 +359,11 @@ export function Room({storage}){
     if(t.plan?.at!==valid?.at||t.plan?.item.slot!==valid?.item.slot||t.row!==drag.row)
       setDrag({...t,position:drag.position})
   }
-  function grab(e,item,fromCatalog=false){
+  function grab(e,item,fromCatalog=false,intent={type:'move'}){
     if(e.button!==0||!e.isPrimary||moving||active)return
     if(transition.current?.running){if(!fromCatalog)return;transition.current.settle()}
     last.current=null
-    const point={item,x:e.clientX,y:e.clientY,id:e.pointerId,fromCatalog,adding:!owned.has(item.id)}
+    const point={item,x:e.clientX,y:e.clientY,id:e.pointerId,fromCatalog,intent}
     pending.current=point
     if(e.pointerType==='touch'&&!fromCatalog){
       point.delay=setTimeout(()=>{if(pending.current===point)lift(point,point.x,point.y)},340)
@@ -356,19 +373,19 @@ export function Room({storage}){
     p.lifted=true
     clearTimeout(p.delay);announce(null);setPanel(null);setNote(null)
     last.current={x,y}
-    setDrag(target(p.item,x,y))
+    setDrag(target(p.item,x,y,p.intent))
     view.current?.show(p.item,'drag',coord(x,y))
   }
   function choose(item){
     dismiss()
     setNote(null)
-    centerItem(item,!current)
+    centerItem(item,draft||{type:'move'})
   }
-  function centerItem(item,adding){
+  function centerItem(item,intent){
     pending.current=null
     last.current=null
     const placement=item.format==='LP'?{...item,face:false,anchor:undefined}:item
-    setDrag({item:placement,manual:true,plan:null,adding,position:{x:0,y:0}})
+    setDrag({item:placement,manual:true,plan:null,intent,position:{x:0,y:0}})
   }
   useLayoutEffect(()=>{
     if(!drag?.manual||pending.current)return
@@ -396,16 +413,25 @@ export function Room({storage}){
     e.preventDefault()
     setNote(null)
     setDrag({...drag,position:null})
-    pending.current={item:drag.item,x:e.clientX,y:e.clientY,id:e.pointerId,lifted:true,adding:drag.adding}
+    pending.current={item:drag.item,x:e.clientX,y:e.clientY,id:e.pointerId,lifted:true,intent:drag.intent}
   }
-  function drop(t,adding){
+  function placeDraft(item,intent,r,x){
+    if(collection.get().page!==intent.page){dismiss();notify(errors.stale);return}
+    if(intent.type==='copy')
+      commit({type:'copy',id:item.id,uid:item.uid,format:item.format,face:item.face,
+        page:intent.page,expectedPage:intent.page,r,x})
+    else commit({type:'add',item,r,x})
+  }
+  function drop(t,intent){
     pending.current=null
+    if(intent.type!=='move'&&collection.get().page!==intent.page){dismiss();notify(errors.stale);return}
     if(drag?.manual&&(!t.inside||!t.plan&&t.x!==undefined)){
-      centerItem(t.item,adding);notify('Нет места');return
+      centerItem(t.item,intent);notify('Нет места');return
     }
     if(!t.inside){dismiss();notify('Перенос отменён');return}
-    const source=!adding&&locate(rows,t.item.uid)
-    commit({type:adding?'add':source&&source.item.format!==t.item.format?'format':'move',item:t.item,r:t.row,x:t.x})
+    if(intent.type!=='move'){placeDraft(t.item,intent,t.row,t.x);return}
+    const source=locate(rows,t.item.uid)
+    commit({type:source&&source.item.format!==t.item.format?'format':'move',item:t.item,r:t.row,x:t.x})
   }
   useLayoutEffect(()=>{
     try{view.current=new RoomView(canvas.current,null,()=>setFallback(true));transition.current=new CabinetTrack(stage.current,view.current)}
@@ -518,7 +544,7 @@ export function Room({storage}){
       last.current={x:e.clientX,y:e.clientY}
       const pos=coord(e.clientX,e.clientY)
       view.current?.point(pos.x,pos.y)
-      const t=target(p.item,e.clientX,e.clientY)
+      const t=target(p.item,e.clientX,e.clientY,p.intent)
       if(t.plan?.item.slot!==drag?.plan?.item.slot||t.plan?.item.anchor!==drag?.plan?.item.anchor||t.plan?.at!==drag?.plan?.at||t.plan?.r!==drag?.plan?.r||t.inside!==drag?.inside||drag?.row!==t.row)
         setDrag(t)
     }
@@ -527,9 +553,9 @@ export function Room({storage}){
       if(!p||p.id!==e.pointerId)return
       clearTimeout(p.delay)
       pending.current=null
-      if(p.lifted&&drag?.manual&&Math.hypot(e.clientX-p.x,e.clientY-p.y)<5)centerItem(p.item,p.adding)
-      else if(p.lifted)drop(target(p.item,e.clientX,e.clientY),p.adding)
-      else if(Math.hypot(e.clientX-p.x,e.clientY-p.y)<7)inspect(p.item,coord(p.x,p.y))
+      if(p.lifted&&drag?.manual&&Math.hypot(e.clientX-p.x,e.clientY-p.y)<5)centerItem(p.item,p.intent)
+      else if(p.lifted)drop(target(p.item,e.clientX,e.clientY,p.intent),p.intent)
+      else if(Math.hypot(e.clientX-p.x,e.clientY-p.y)<7)inspect(p.item,coord(p.x,p.y),p.intent.type==='move'?null:p.intent)
     }
     function abort(){
       const p=pending.current
@@ -568,7 +594,7 @@ export function Room({storage}){
       if(direction)v.scrollLeft+=direction*16
       if(direction&&before===v.scrollLeft){
         if(!nextTime)nextTime=Date.now()+680
-        if(Date.now()>nextTime){go(page+direction);nextTime=0}
+        if(Date.now()>nextTime){go(page+direction);nextTime=0;if(!pending.current)return}
       }else nextTime=0
       if(direction||drag.plan?.r!==undefined&&pageOf(drag.plan.r)!==page){
         const pos=coord(p.x,p.y)
@@ -635,23 +661,32 @@ export function Room({storage}){
         onPointerMove:previewSlot,onPointerLeave:()=>{
           if(!pending.current&&manual&&valid?.r===r)setDrag({...drag,plan:null,row:null})
         },
-        onClick:e=>drop(e.detail===0?{inside:true,item:drag.item,row:r}:target(drag.item,e.clientX,e.clientY),drag.adding)},
+        onClick:e=>drop(e.detail===0?{inside:true,item:drag.item,row:r}:target(drag.item,e.clientX,e.clientY),drag.intent)},
         compact?null:el('span',null,label(r))))
   }
   // While editing a note the inspector hides the shelf controls. Keep them
   // mounted for focus restoration without laying out every spine per keystroke.
   const shelfControls=React.useMemo(()=>[shelf(0),shelf(1),shelf(2)],
     [active?null:visible,page,drag,panel,fallback,active?.uid])
-  const hits=!panel?[]:panel==='drawer'?overflow.map(item=>({item,r:page*3+2,a:catalog.get(item.id)})):panel==='mine'?[...owned.values()].map(v=>({...v,a:catalog.get(v.item.id)})):albums.map(a=>({a,...owned.get(a.id)}))
+  const hits=!panel?[]:panel==='drawer'?overflow.map(item=>({item,r:page*3+2,a:catalog.get(item.id)})):
+    (panel==='mine'?[...placed,...[...state.records.keys()].filter(id=>!placed.has(id))].map(id=>catalog.get(id)):albums).map(a=>({a,...owned.get(a.id)}))
   const results=panel?hits.filter(v=>matches(v.a,q)):[]
+  function searchDraft(a){
+    return {type:state.records.has(a.id)?'copy':'add',page}
+  }
+  function inspectResult({a,item}){
+    if(item)inspect(item)
+    else inspect(fresh(a,format||a.format),undefined,searchDraft(a))
+  }
   function result({a,item,r}){
     const id=item||fresh(a,format||a.format)
+    const intent=item?{type:'move'}:searchDraft(a)
     return el('div',{className:'result',key:item?.uid||a.id},
-      el('button',{className:'preview',onPointerDown:e=>grab(e,id,true),onClick:e=>{if(!e.detail)inspect(id)},'aria-label':'Открыть '+a.title},
+      el('button',{className:'preview',onPointerDown:e=>grab(e,id,true,intent),onClick:e=>{if(!e.detail)inspect(id,undefined,item?null:intent)},'aria-label':'Открыть '+a.title},
         el('img',{src:cover(a),draggable:false,alt:'',loading:'lazy'})),
-      el('button',{className:'text',onClick:()=>inspect(id)},el('strong',null,a.title),el('small',null,a.artist+' · '+a.year+' · '+fmt(id.format)+(item?' · '+label(r):''))),
-      el('button',{className:'round',onClick:()=>{if(panel==='drawer')inspect(item);else if(item){setPanel(null);go(pageOf(r),true);reveal(item,r)}else commit({type:'add',item:id})},
-        'aria-label':item?'Уже в коллекции · показать '+a.title:'Добавить '+a.title,title:item?'Показать в коллекции':'Добавить '+destination(id)},icon(item?'right':'plus',18)))
+      el('button',{className:'text',onClick:()=>inspect(id,undefined,item?null:intent)},el('strong',null,a.title),el('small',null,a.artist+' · '+a.year+' · '+fmt(id.format)+(item?' · '+label(r):intent.type==='copy'?' · В библиотеке':''))),
+      el('button',{className:'round',onClick:()=>{if(panel==='drawer')inspect(item);else if(item){setPanel(null);go(pageOf(r),true);reveal(item,r)}else placeDraft(id,intent)},
+        'aria-label':item?'Уже в коллекции · показать '+a.title:'Добавить '+a.title,title:item?'Показать в коллекции':intent.type==='copy'?'Разместить в этом шкафу':'Добавить '+destination(id)},icon(item?'right':'plus',18)))
   }
   function reveal(item,r){
     cancelReveal()
@@ -668,15 +703,15 @@ export function Room({storage}){
     const full=expanded||!!q
     return el('div',{className:'curtain',onPointerDown:e=>{if(e.target===e.currentTarget)dismiss()}},
       el('aside',{className:'catalog'+(full?' open':''),role:'dialog','aria-label':'Поиск по альбомам'},
-        el('div',{className:'search glass'},el('span',{className:'brand'},panel==='drawer'?'Ящик':'Runout'),icon('search',19),el('input',{ref:input,placeholder:'Альбом или исполнитель',value:q,onKeyDown:e=>{if(e.key==='ArrowDown'||e.key==='Enter'){e.preventDefault();expand(true);if(full&&results.length&&e.key==='Enter'){const v=results[0];inspect(v.item||fresh(v.a,format||v.a.format))}}},onChange:e=>{setQ(e.target.value);setSlice(40)},'aria-label':'Поиск',autoComplete:'off'}),
+        el('div',{className:'search glass'},el('span',{className:'brand'},panel==='drawer'?'Ящик':'Runout'),icon('search',19),el('input',{ref:input,placeholder:'Альбом или исполнитель',value:q,onKeyDown:e=>{if(e.key==='ArrowDown'||e.key==='Enter'){e.preventDefault();expand(true);if(full&&results.length&&e.key==='Enter'){inspectResult(results[0])}}},onChange:e=>{setQ(e.target.value);setSlice(40)},'aria-label':'Поиск',autoComplete:'off'}),
           el('button',{className:'end',type:'button',onClick:()=>full?dismiss():expand(true),'aria-label':full?'Закрыть поиск':'Показать каталог'},icon(full?'close':'down',17)),
           el(SearchQuota,{left})),
         full&&el('div',{className:'matches glass'},
         panel!=='drawer'&&el('div',{className:'bar'},
-          el('div',{className:'tabs',style:{'--part':panel==='mine'?1:0}},...['catalog','mine'].map((tab,i)=>el('button',{key:tab,className:panel===tab?'selected':'',onClick:()=>search(tab,true)},i?'Мои · '+count:'Каталог'))),
+          el('div',{className:'tabs',style:{'--part':panel==='mine'?1:0}},...['catalog','mine'].map((tab,i)=>el('button',{key:tab,className:panel===tab?'selected':'',onClick:()=>search(tab,true)},i?'Мои · '+state.records.size:'Каталог'))),
           panel==='catalog'&&el('label',{className:'formatLabel'},el('span',null,'Формат'),el('select',{className:'filters','aria-label':'Формат при добавлении',value:format,onChange:e=>setFormat(e.target.value)},...['',...formats].map(f=>el('option',{key:f,value:f},fmt(f)||'Авто'))))),
         el('div',{className:'results'},...results.slice(0,slice).map(result),
-          !results.length&&el('p',null,panel==='mine'&&!count?'Коллекция пока пуста':'Ничего не найдено'),
+          !results.length&&el('p',null,panel==='mine'&&!state.records.size?'Коллекция пока пуста':'Ничего не найдено'),
           results.length>slice&&el('button',{className:'secondary',onClick:()=>setSlice(slice+40)},'Показать ещё')),
         panel==='mine'&&el(CabinetExpansion,{count,threshold,pages,page,open:expandCabinet,icon}))))
   }
@@ -694,8 +729,8 @@ export function Room({storage}){
           view.current?.show(updated,'view')
         }},fmt(f)))),
         active.format==='LP'&&el('div',{className:'orientation',style:{'--part':+active.face}},...[false,true].map(face=>el('button',{key:String(face),'aria-pressed':face===active.face,onClick:()=>setActive({...active,face})},face?'Обложкой':'Корешком'))),
-        el(Personal,{key:active.uid,item:current?state.records.get(active.id):active,edit}),
-        !current?el('button',{className:'primary',onClick:()=>commit({type:'add',item:active})},icon('plus'),'Добавить в коллекцию'):
+        el(Personal,{key:active.uid,item:current||draft?.type==='copy'?state.records.get(active.id)||active:active,edit}),
+        !current?el('button',{className:'primary',onClick:()=>{if(draft)placeDraft(active,draft)}},icon('plus'),draft?.type==='copy'?'Разместить в этом шкафу':'Добавить в коллекцию'):
           current.item.format!==active.format?el('button',{className:'primary',onClick:()=>commit({type:'format',item:active})},'Сохранить формат'):
           active.face!==current.item.face?el('button',{className:'primary',onClick:()=>commit({type:'turn',item:active})},active.face?'Развернуть обложкой':'Поставить корешком'):
           el('button',{className:'primary',onClick:dismiss},'Вернуть на место'),
@@ -715,7 +750,7 @@ export function Room({storage}){
     !panel&&!active&&el(CabinetControls,{page,pages,go,goRelative,icon}),
     !panel&&!active&&drag?.manual&&el('div',{className:'placementFormats glass'},
       el('div',{className:'versions',style:{'--part':formats.indexOf(drag.item.format)}},...formats.map(f=>
-        el('button',{key:f,'aria-pressed':f===drag.item.format,onClick:()=>centerItem(f===drag.item.format?drag.item:fresh(catalog.get(drag.item.id),f,drag.item),drag.adding)},fmt(f))))),
+        el('button',{key:f,'aria-pressed':f===drag.item.format,onClick:()=>centerItem(f===drag.item.format?drag.item:fresh(catalog.get(drag.item.id),f,drag.item),drag.intent)},fmt(f))))),
     panel&&list(),
     el('main',{ref:viewport,className:(page?'prev ':'')+(page+1<pages?'next':''),
       onPointerDown:e=>{if(drag?.manual&&(e.target===e.currentTarget||e.target===stage.current||e.target===canvas.current))dismiss()}},

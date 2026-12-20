@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const html=fs.readFileSync('Runout-Beta-1.6.html','utf8')
 class Element{
  constructor(tag,doc,ns='http://www.w3.org/1999/xhtml'){
-   this.nodeType=1;this.nodeName=this.tagName=tag.toUpperCase();this.ownerDocument=doc;this.namespaceURI=ns;this.children=[];this.events={};this.style={setProperty(k,v){this[k]=v}};this.attributes={}
+   this.nodeType=1;this.nodeName=this.tagName=tag.toUpperCase();this.ownerDocument=doc;this.namespaceURI=ns;this.children=[];this.events={};this.style={setProperty(k,v){this[k]=v}};this.attributes={};this.dataset={}
  }
  get options(){return this.children}
  get clientWidth(){return 3004}
@@ -249,6 +249,111 @@ async function test(){
  assert.match(all('warning')[0].textContent,/Изменения только до перезагрузки/)
  assert.equal(store['runout.collection.6'],'invalid json')
  console.log('Safety: lowered limit, failed writes, retry and blocked storage OK')
+
+ // B1: start from a valid Beta 1.6 save, with no allowance left.
+ const {albums}=await import('../src/albums.js')
+ const {localDay}=await import('../src/collection.js')
+ const kid=albums[5],unplaced=albums[4],source={id:kid.id,uid:'qa-source',format:'LP',face:false}
+ const b1={version:6,rows:[[source],[],[],[],[],[],[],[],[]],page:0,
+   records:[{id:kid.id,editionId:'original',addedAt:null,rating:4.5,note:'shared note'},
+     {id:unplaced.id,editionId:null,addedAt:null}],
+   dailyCount:10,limitDate:localDay(new ctx.Date()),unlockedShelves:3}
+ store['runout.collection.6']=JSON.stringify(b1)
+ await remount()
+ const search=async()=>{await click(by('Открыть поиск')||by('Добавить первый альбом'));await click(by('Показать каталог'))}
+ const esc=async()=>{events.keydown?.({key:'Escape',preventDefault(){}});await settle()}
+ await search()
+ assert.ok(by('Уже в коллекции · показать Kid A'))
+ assert.ok(!by('Добавить Kid A'))
+ await esc()
+ await click(by('Шкаф 2'));waitFrame()
+ await search()
+ assert.ok(by('Добавить Kid A'))
+ assert.ok(all('result')[5].children[1].children[1].textContent.includes('В библиотеке'))
+ await click(by('Добавить Illmatic')) // new album blocked
+ assert.equal(snapshot().records.length,2)
+ await click(all('text')[5]) // B inspector
+ assert.equal(Number(all('stars')[0].attributes['aria-valuenow']),4.5)
+ await click(all('versions')[0].children[1])
+ const stableCopy=store['runout.collection.6']
+ writeError=Object.assign(Error('denied'),{name:'QuotaExceededError'})
+ await click(all('primary')[0])
+ assert.equal(store['runout.collection.6'],stableCopy)
+ assert.match(all('warning')[0].textContent,/не применены/)
+ writeError=null
+ await click(all('primary')[0]);waitFrame()
+ let placed=snapshot()
+ assert.equal(placed.rows[5][0].format,'CD')
+ assert.notEqual(placed.rows[5][0].uid,source.uid)
+ assert.equal(placed.rows[0][0].uid,source.uid)
+ assert.equal(placed.dailyCount,10)
+ assert.equal(placed.records.length,2)
+ await search()
+ assert.ok(by('Уже в коллекции · показать Kid A'))
+ assert.ok(!by('Добавить Kid A'))
+ await esc()
+ await fire(all('hit')[0],'click',{detail:0,button:0})
+ await fire(all('stars')[0],'keydown',{key:'End'})
+ await click(all('versions')[0].children[2])
+ await click(all('primary')[0])
+ placed=snapshot()
+ assert.equal(placed.rows[5][0].format,'Кассета')
+ assert.equal(placed.rows[0][0].format,'LP')
+ assert.equal(placed.rows[0][0].rating,5)
+ assert.equal(placed.rows[5][0].note,'shared note')
+ await fire(all('hit')[0],'click',{detail:0,button:0})
+ await click(by('Удалить из коллекции'));await click(by('Точно удалить?'))
+ assert.equal(snapshot().rows[5].length,0)
+ assert.equal(snapshot().rows[0][0].uid,source.uid)
+ await click(all('notice')[0].children.find(c=>c.tagName==='BUTTON'))
+ assert.equal(snapshot().rows[5][0].uid,placed.rows[5][0].uid)
+ await click(by('Шкаф 3'));waitFrame()
+ await search()
+ await click(all('text')[5]);await click(all('actions')[0].children[0])
+ assert.equal(all('zone manual').length,2)
+ await esc()
+ assert.equal(snapshot().rows[6].length,0)
+ await search();await click(all('text')[5]);await click(all('actions')[0].children[0])
+ await click(by('Шкаф 2'));waitFrame()
+ assert.equal(all('placementFormats glass').length,0)
+ assert.equal(snapshot().rows[6].length,0)
+ await click(by('Шкаф 3'));waitFrame()
+ await search();await click(all('text')[5]);await click(all('actions')[0].children[0])
+ await fire(all('zone manual')[1],'click',{button:0,detail:0})
+ assert.equal(snapshot().rows[7][0].id,kid.id)
+ assert.equal(snapshot().dailyCount,10)
+ await search()
+ await click(all('tabs')[0].children[1])
+ assert.ok(by('Добавить '+unplaced.title))
+ await click(by('Добавить '+unplaced.title))
+ assert.equal(snapshot().records.length,2)
+ assert.equal(snapshot().rows.flat().length,4)
+ assert.equal(snapshot().dailyCount,10)
+ const savedB1=snapshot()
+ await remount()
+ assert.deepEqual(snapshot(),savedB1)
+
+ // Thumbnail drag creates a new UID, but physically moving an existing
+ // object through the same UI must preserve its UID and remove its source.
+ await click(by('Шкаф 1'));waitFrame()
+ await search()
+ const repeated=by('Добавить '+unplaced.title)
+ await move(all('preview')[4],650,700)
+ const flower=snapshot().rows[1].find(i=>i.id===unplaced.id)
+ assert.ok(flower)
+ assert.notEqual(flower.uid,savedB1.rows[6].find(i=>i.id===unplaced.id).uid)
+ await fire(repeated,'click',{button:0,detail:1});waitFrame()
+ assert.equal(snapshot().rows.flat().filter(i=>i.id===unplaced.id).length,2)
+ await fire(by(unplaced.artist+' — '+unplaced.title+' · Винил'),'click',{button:0,detail:0})
+ await click(all('actions')[0].children[0])
+ await click(by('Шкаф 2'));waitFrame()
+ await fire(by('Поставить на полку 1'),'click',{detail:0,button:0})
+ assert.equal(snapshot().rows[1].length,0)
+ assert.equal(snapshot().rows[3][0].uid,flower.uid)
+ assert.equal(snapshot().rows.flat().filter(i=>i.id===unplaced.id).length,2)
+ assert.equal(snapshot().dailyCount,10)
+ console.log('B1: contextual search, zero quota, copy, shared metadata, independent format, failed write, undo, cancel, navigation, thumbnail drag, repeat and cross-cabinet move OK')
+
  console.log('React actions and remount OK')
  process.exit(0)
 }

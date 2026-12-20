@@ -312,9 +312,12 @@ function target(rows,item,r,x){
   if(smallRow(r)?!validSlot(x):!Number.isFinite(x))return null
   return insertion(rows,item,r,x)
 }
-function copyPlan(rows,item,action){
+export function copyPlan(rows,item,action){
   const {page,r,x}=action
+  if(!identifier(item.uid)||locate(rows,item.uid)||!formats.includes(item.format)||
+    typeof item.face!=='boolean'||item.format!=='LP'&&!item.face)return null
   if(!Number.isInteger(page)||page<0||page>=pageCount(rows)||occupied(rows,item.id,page))return null
+  item=physical(item)
   if(r!==undefined){
     if(pageOf(r)!==page)return null
     if(smallRow(r)&&x!==undefined&&rows[r]?.some(i=>i.slot===x))return null
@@ -393,10 +396,14 @@ export function change(state,action,day=localDay()){
   }
   let plan
   if(type==='copy'){
+    // UI drafts are tied to their starting cabinet; direct domain callers
+    // may still explicitly copy to any unlocked cabinet.
+    if(action.expectedPage!==undefined&&(action.expectedPage!==page||action.page!==page))return fail('stale')
     if(!formats.includes(action.format))return fail('space')
-    const copy=fresh({id},action.format)
+    if(Number.isInteger(action.page)&&action.page>=0&&action.page<pages&&occupied(rows,id,action.page))return fail('duplicate')
+    const copy=action.uid===undefined?fresh({id},action.format):
+      {id,uid:action.uid,format:action.format,face:action.format!=='LP'}
     if(action.face!==undefined)copy.face=action.face
-    if(typeof copy.face!=='boolean'||copy.format!=='LP'&&!copy.face||locate(rows,copy.uid))return fail('space')
     plan=copyPlan(rows,copy,action)
   }else{
     if(adding&&found)return fail('duplicate')
