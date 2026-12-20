@@ -1,7 +1,7 @@
 import React from 'react'
 import {albums} from './albums.js'
 import {rack,shelfY} from './Dimensions.js'
-import {sizes,headroom,width,createCollection,dailyLimit,noteLimit,words,catalog,clamp,cover,formats,fresh,insertion,layout,load,locate,matches,pageCount,save,localDay,span,used,pageOf,smallRow,footprint,deskSize,goal} from './collection.js'
+import {sizes,headroom,width,createCollection,dailyLimit,noteLimit,words,catalog,clamp,cover,formats,fresh,insertion,layout,load,locate,matches,pageCount,localDay,span,used,pageOf,smallRow,footprint,deskSize,goal} from './collection.js'
 import {RoomView,W,H,base,hit,planeFactor,frontZ,tableSlot,tablePolygon} from './Scene.js'
 
 import {installFan} from './FanInput.js'
@@ -36,8 +36,8 @@ const warnings={
   unavailable:'Нет доступа к хранилищу.',
   json:'Не удалось прочитать запись коллекции. Оригинал сохранён.',
   invalid:'Часть данных повреждена. Показаны доступные записи, оригинал сохранён.',
-  quota:'В хранилище нет свободного места.',
-  write:'Не удалось записать изменения.'
+  quota:'В хранилище нет свободного места. Действия, которые не удалось сохранить, не применены.',
+  write:'Не удалось записать изменения. Действия, которые не удалось сохранить, не применены.'
 }
 
 function Personal({item,edit}){
@@ -191,10 +191,11 @@ function Spines({cells,j,announce,inspect,grab}){
 }
 
 export function Room({storage}){
-  const [collection]=useState(()=>createCollection(load(storage)))
+  const [warning,setWarning]=useState(null)
+  const [collection]=useState(()=>createCollection(load(storage),storage,setWarning))
   const state=React.useSyncExternalStore(collection.subscribe,collection.get)
   const {rows,page}=state
-  const [warning,setWarning]=useState(state.blocked)
+  const problem=state.blocked||warning
   const [fallback,setFallback]=useState(false)
   const [panel,setPanel]=useState(null),[expanded,expand]=useState(false)
   const [q,setQ]=useState(''),[format,setFormat]=useState('')
@@ -204,14 +205,20 @@ export function Room({storage}){
   const canvas=useRef(),stage=useRef(),viewport=useRef(),view=useRef(),input=useRef(),closeButton=useRef()
   const revealFrame=useRef(),revealTimer=useRef()
   const pending=useRef(),timer=useRef(),arrive=useRef(),restore=useRef(),last=useRef(),scroll=useRef(null)
-  const owned=React.useMemo(()=>new Map(rows.flatMap((row,r)=>row.map(item=>[item.id,{item,r}]))),[rows])
+  const owned=React.useMemo(()=>{
+    const index=new Map()
+    rows.forEach((row,r)=>row.forEach(item=>{
+      if(!index.has(item.id)||pageOf(r)===page)index.set(item.id,{item,r})
+    }))
+    return index
+  },[rows,page])
   const count=owned.size
   const visible=drag?.plan?.rows||rows
   const pages=pageCount(rows)
   const valid=drag?.plan
   const moving=!!drag
   const prior=useRef({page,pages,geometry:state.geometry}),handle=useRef()
-  const left=dailyLimit-state.dailyCount,threshold=goal(pages)
+  const left=Math.max(0,dailyLimit-state.dailyCount),threshold=goal(pages)
   const overflow=rows[page*3+2].slice(deskSize)
   const transition=useRef(null),dragTransition=useRef(null),instantPage=useRef(null)
   const vacant=cabinetIsEmpty(rows,page)
@@ -255,13 +262,14 @@ export function Room({storage}){
     fan.current?.reset()
     announce(null)
     if(drag)setDrag({...drag,plan:null,row:null})
-    collection.apply({type:'page',page:p})
+    if(collection.apply({type:'page',page:p}).error)return false
     return true
   }
   function expandCabinet(){
     if(transition.current?.running||dragTransition.current?.playState==='running')return
     if(page<pages-1){setPanel(null);go(page+1);return}
     const result=collection.apply({type:'expand'})
+    if(result.error==='write')return
     if(result.error){notify('До следующего шкафа · '+count+' / '+threshold);return}
     setPanel(null);announce(null);clickSound();notify('Новый шкаф открыт')
   }
@@ -269,7 +277,7 @@ export function Room({storage}){
     const result=collection.apply(action)
     if(result.error){
       if(drag||pending.current?.lifted)dismiss()
-      notify(errors[result.error])
+      if(result.error!=='write')notify(errors[result.error])
       return
     }
     const {arrival,r,undo}=result
@@ -283,7 +291,7 @@ export function Room({storage}){
       result.remaining===2?'Ещё 2 альбома — и откроется новый шкаф':
       result.remaining===1?'Ещё 1 альбом — и откроется новый шкаф':null
     notify(status||message[action.type]||label(r)+' · '+catalog.get(action.item.id).title,()=>{
-      collection.apply({type:'undo',token:undo})
+      if(collection.apply({type:'undo',token:undo}).error==='write')return
       setNote(null)
     })
   }
@@ -396,7 +404,8 @@ export function Room({storage}){
       centerItem(t.item,adding);notify('Нет места');return
     }
     if(!t.inside){dismiss();notify('Перенос отменён');return}
-    commit({type:adding?'add':'move',item:t.item,r:t.row,x:t.x})
+    const source=!adding&&locate(rows,t.item.uid)
+    commit({type:adding?'add':source&&source.item.format!==t.item.format?'format':'move',item:t.item,r:t.row,x:t.x})
   }
   useLayoutEffect(()=>{
     try{view.current=new RoomView(canvas.current,null,()=>setFallback(true));transition.current=new CabinetTrack(stage.current,view.current)}
@@ -464,17 +473,13 @@ export function Room({storage}){
     }
     arrive.current=null
     if(!moving&&!active)view.current?.show(null)
-  // Ratings and notes change the saved rows but leave every mesh untouched.
+  // Ratings and notes change the shared record but leave every mesh untouched.
   },[state.geometry,drag?.plan,page,moving,active?.uid,fallback])
   useLayoutEffect(()=>{
     if(active)closeButton.current?.focus({preventScroll:true})
   },[!!active])
   useLayoutEffect(()=>{if(panel)input.current?.focus()},[panel])
-  useEffect(()=>{
-    if(state.blocked||state!==collection.get())return
-    try{save(storage,state);setWarning(null)}
-    catch(e){setWarning(e.name==='QuotaExceededError'?'quota':'write')}
-  },[state,collection,storage])
+  useEffect(()=>{collection.persist()},[collection])
   useEffect(()=>{
     let midnight
     function reset(){
@@ -689,7 +694,7 @@ export function Room({storage}){
           view.current?.show(updated,'view')
         }},fmt(f)))),
         active.format==='LP'&&el('div',{className:'orientation',style:{'--part':+active.face}},...[false,true].map(face=>el('button',{key:String(face),'aria-pressed':face===active.face,onClick:()=>setActive({...active,face})},face?'Обложкой':'Корешком'))),
-        el(Personal,{key:active.uid,item:current?.item||active,edit}),
+        el(Personal,{key:active.uid,item:current?state.records.get(active.id):active,edit}),
         !current?el('button',{className:'primary',onClick:()=>commit({type:'add',item:active})},icon('plus'),'Добавить в коллекцию'):
           current.item.format!==active.format?el('button',{className:'primary',onClick:()=>commit({type:'format',item:active})},'Сохранить формат'):
           active.face!==current.item.face?el('button',{className:'primary',onClick:()=>commit({type:'turn',item:active})},active.face?'Развернуть обложкой':'Поставить корешком'):
@@ -722,6 +727,6 @@ export function Room({storage}){
     !moving&&!active&&!panel&&el(Peek,{ref:peek}),
     moving&&el('div',{className:'notice movingNote'},drag.manual?note?.text||(!allowed.length?'Нет места':drag.item.format==='LP'?'Перетащи на полку':'Перетащи на стол'):drag.inside&&!valid?'Нет места':valid?label(valid.r):'Перенеси '+destination(drag.item)),
     note&&!moving&&el('div',{className:'notice',style:active||panel?{zIndex:21,bottom:'3%'}:undefined,role:'status'},note.text,note.undo&&el('button',{onClick:note.undo},'Отменить')),
-    (warning||fallback)&&el('div',{className:'warning',role:'alert'},warning?warnings[warning]+' Изменения только до перезагрузки.':'WebGL недоступен. Упрощённый вид.'),
+    (problem||fallback)&&el('div',{className:'warning',role:'alert'},problem?warnings[problem]+(state.blocked?' Изменения только до перезагрузки.':''):'WebGL недоступен. Упрощённый вид.'),
     active&&detail())
 }

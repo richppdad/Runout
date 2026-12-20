@@ -1,4 +1,4 @@
-import {sample} from './fixtures.js'
+import {sample,legacyRecords} from './fixtures.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {albums} from '../src/albums.js'
@@ -66,7 +66,7 @@ test('overflow spills onto next shelf, invalid manual drop cannot overwrite',()=
 for(const n of [10,100,500,1000])test(n+' items: bounds, restore and address',()=>{
   const rows=sample(n)
   check(rows,n)
-  const state={...initial(),rows,unlockedShelves:rows.length/3,page:rows.length/3-1}
+  const state={...initial(),rows,records:legacyRecords(rows),unlockedShelves:rows.length/3,page:rows.length/3-1}
   const storage={setItem(k,v){this[k]=v},getItem(k){return this[k]}}
   save(storage,state)
   assert.ok(storage[key].length<160000)
@@ -98,6 +98,7 @@ test('legacy library deduplicates, keeps first copy and moves small media to the
   const result=load({getItem:k=>k==='runout.collection.2'?JSON.stringify(old):null})
   assert.deepEqual(result.rows.map(r=>r.length),[1,0,1])
   assert.equal(result.rows[0][0].face,false)
+  assert.equal(result.blocked,'invalid')
 })
 test('manual insert on the table resolves collisions',()=>{
   let rows=empty()

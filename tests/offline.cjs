@@ -1,6 +1,6 @@
 // Headless integration check of React events in the saved HTML. WebGL and DOM are mocked.
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm')
-const html=fs.readFileSync('Runout-Beta-1.5.3.html','utf8')
+const html=fs.readFileSync('Runout-Beta-1.6.html','utf8')
 class Element{
  constructor(tag,doc,ns='http://www.w3.org/1999/xhtml'){
    this.nodeType=1;this.nodeName=this.tagName=tag.toUpperCase();this.ownerDocument=doc;this.namespaceURI=ns;this.children=[];this.events={};this.style={setProperty(k,v){this[k]=v}};this.attributes={}
@@ -39,8 +39,9 @@ class Clock extends Date{
 }
 ctx.Date=Clock
 const events={},store={},queued=[]
+let writeError=null
 Object.assign(ctx,{
- localStorage:{setItem(k,v){store[k]=v},getItem(k){return store[k]||null}},
+ localStorage:{setItem(k,v){if(writeError)throw writeError;store[k]=v},getItem(k){return store[k]||null}},
  ResizeObserver:class {observe(){} disconnect(){}},
  MutationObserver:class {observe(){} disconnect(){}},
  requestAnimationFrame(f){queued.push(f);return 1},cancelAnimationFrame(){},matchMedia(){return {matches:false}},
@@ -62,8 +63,17 @@ const all=cls=>root.all.filter(n=>n.attributes.class===cls)
 const by=label=>root.all.find(n=>n.attributes['aria-label']===label)
 const click=async e=>{assert.ok(e,'missing button');await fire(e,'click',{button:0,detail:1})}
 const waitFrame=()=>{for(let i=0;i<75&&queued.length;i++)queued.shift()(i*16.7)}
-const snapshot=()=>JSON.parse(store['runout.collection.5'])
+const snapshot=()=>{
+ const s=JSON.parse(store['runout.collection.6'])
+ assert.equal(s.version,6)
+ const records=new Map(s.records.map(record=>[record.id,record]))
+ return {...s,rows:s.rows.map(row=>row.map(item=>{
+   assert.ok(records.has(item.id))
+   return {...item,...records.get(item.id)}
+ }))}
+}
 async function test(){
+ const {dailyLimit}=await import('../src/collection.js')
  await settle(); waitFrame()
  assert.equal(all('ghost').length,0)
  assert.equal(all('emptyCabinet').length,0)
@@ -160,23 +170,23 @@ async function test(){
  events.pointermove({...data,clientX:450,clientY:680});await settle()
  events.pointercancel(data);await settle()
  assert.equal(snapshot().dailyCount,6)
- for(let n=8;n<12;n++){
+ for(let n=8;n<dailyLimit+2;n++){
    await catalog()
    await click(all('result')[n].children[2])
    assert.equal(snapshot().dailyCount,n-1)
  }
  await catalog()
- await click(all('result')[12].children[2])
- assert.equal(snapshot().rows.flat().length,10)
- await move(all('preview')[12],650,700)
- assert.equal(snapshot().rows.flat().length,10)
+ await click(all('result')[dailyLimit+2].children[2])
+ assert.equal(snapshot().rows.flat().length,dailyLimit)
+ await move(all('preview')[dailyLimit+2],650,700)
+ assert.equal(snapshot().rows.flat().length,dailyLimit)
  await catalog()
- await click(all('text')[12])
+ await click(all('text')[dailyLimit+2])
  await click(all('primary')[0])
- assert.equal(snapshot().rows.flat().length,10)
+ assert.equal(snapshot().rows.flat().length,dailyLimit)
  await click(all('actions')[0].children[0])
  await fire(all('zone manual')[0],'click',{detail:0,button:0})
- assert.equal(snapshot().rows.flat().length,10)
+ assert.equal(snapshot().rows.flat().length,dailyLimit)
  await fire(all('hit')[0],'click',{detail:0,button:0})
  await fire(all('stars')[0],'keydown',{key:'Home'})
  await fire(all('stars')[0],'keydown',{key:'ArrowRight'})
@@ -186,16 +196,59 @@ async function test(){
  root=doc.body.appendChild(doc.createElement('div'))
  vm.runInNewContext(scripts.at(-1)[1],ctx)
  await settle();waitFrame()
- assert.equal(all('hit').length,10)
+ assert.equal(all('hit').length,dailyLimit)
  assert.deepEqual(snapshot(),before)
  dateOffset=86400000
  events.focus();await settle()
  assert.equal(snapshot().dailyCount,0)
  await catalog()
- await click(all('result')[12].children[2])
+ await click(all('result')[dailyLimit+2].children[2])
  assert.equal(snapshot().dailyCount,1)
- assert.equal(snapshot().rows.flat().length,11)
+ assert.equal(snapshot().rows.flat().length,dailyLimit+1)
  assert.equal(snapshot().rows[0][0].rating,1.5)
+ // A lower limit must not invalidate a previously valid daily count.
+ const saved=JSON.parse(store['runout.collection.6'])
+ saved.dailyCount=17
+ store['runout.collection.6']=JSON.stringify(saved)
+ async function remount(){
+   root=doc.body.appendChild(doc.createElement('div'))
+   vm.runInNewContext(scripts.at(-1)[1],ctx)
+   await settle();waitFrame()
+ }
+ await remount()
+ assert.equal(snapshot().dailyCount,17)
+ assert.equal(all('hit').length,dailyLimit+1)
+ await catalog()
+ assert.equal(all('searchQuota low')[0].textContent,'Лимит на сегодня исчерпан')
+ await click(all('result')[dailyLimit+3].children[2])
+ assert.equal(snapshot().dailyCount,17)
+ events.keydown?.({key:'Escape',preventDefault(){}});await settle()
+ // Failed writes roll back the action. Do not claim it remains until reload.
+ const stable=store['runout.collection.6']
+ await fire(all('hit')[0],'click',{detail:0,button:0})
+ for(const name of ['QuotaExceededError','SecurityError']){
+   writeError=Object.assign(Error('denied'),{name})
+   if(!by('Точно удалить?'))await click(by('Удалить из коллекции'))
+   await click(by('Точно удалить?'))
+   assert.equal(store['runout.collection.6'],stable)
+   assert.ok(all('warning')[0].textContent.includes(name==='QuotaExceededError'?'нет свободного места':'Не удалось записать'))
+   assert.match(all('warning')[0].textContent,/не применены/)
+   assert.doesNotMatch(all('warning')[0].textContent,/только до перезагрузки/)
+ }
+ writeError=null
+ if(!by('Точно удалить?'))await click(by('Удалить из коллекции'))
+ await click(by('Точно удалить?'))
+ assert.equal(snapshot().rows.flat().length,dailyLimit)
+ assert.equal(snapshot().dailyCount,17)
+ assert.ok(!all('warning').some(n=>n.textContent.includes('не применены')))
+ await click(all('notice')[0].children.find(c=>c.tagName==='BUTTON'))
+ assert.equal(snapshot().rows.flat().length,dailyLimit+1)
+ // An unreadable snapshot is a different case: session-only changes are permitted.
+ store['runout.collection.6']='invalid json'
+ await remount()
+ assert.match(all('warning')[0].textContent,/Изменения только до перезагрузки/)
+ assert.equal(store['runout.collection.6'],'invalid json')
+ console.log('Safety: lowered limit, failed writes, retry and blocked storage OK')
  console.log('React actions and remount OK')
  process.exit(0)
 }

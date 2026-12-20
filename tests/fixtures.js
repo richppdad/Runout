@@ -9,3 +9,8 @@ export function sample(n,format){
   }
   return rows
 }
+
+// Expected legacy records, independent of the production migration.
+export function legacyRecords(rows){
+  return new Map(rows.flat().map(({id})=>[id,{id,addedAt:null,editionId:null}]))
+}
