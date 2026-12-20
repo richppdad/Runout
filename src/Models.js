@@ -192,7 +192,7 @@ export class Workshop {
       this.sleeve(g,a,detail)
       if(!detail&&item.face){
         for(const mesh of g.children)if(mesh.material.map?.name===a.id)
-          mesh.material=this.get('display:'+a.id,()=>new THREE.MeshBasicMaterial({map:this.texture(a.id),color:0xc2a78b}))
+          mesh.material=this.get('display:'+a.id,()=>new THREE.MeshBasicMaterial({map:this.texture(a.id),color:0xf0ece5}))
       }else if(!detail){
         g.rotation.y=-Math.PI/2
         // Indirect light on the outermost side is lower than on the exposed fold.
