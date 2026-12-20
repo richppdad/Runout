@@ -1,0 +1,8 @@
+scratch/
+blocks
+*.blend
+*.jpg
+*.png
+*/combined.exr
+*/Dusk*
+*/shell.glb
