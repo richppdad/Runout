@@ -81,18 +81,23 @@ export class Workshop {
     const g=this.get('cylinder'+steps,()=>new THREE.CylinderGeometry(1,1,1,steps).rotateX(Math.PI/2))
     return this.mesh(p,g,m,x,y,z,r,r,d)
   }
-  recess(body,index){
+  recess(body,depth){
     const fold=body.children.find(n=>n.userData.spine)
     if(!fold)return
     const normal=fold.userData.original??=fold.material
-    // A shallow recess separates small groups without widening the spines.
-    const band=index%43
-    const level=band<2?0:band<5||band>=41?1:band<11||band===27?2:3
-    fold.material=level<3?this.get('ambient'+level+normal.uuid,()=>{
+    // Only the exposed fold sits in the shade of projecting neighbours.
+    const level=Math.min(3,Math.round(depth/1.5))
+    fold.material=level?this.get('ambient'+level+normal.uuid,()=>{
       const m=normal.clone()
-      m.color.setHex([0x655443,0x988571,0xd2c2ad][level])
+      m.color.multiplyScalar(1-level*.13)
       return m
     }):normal
+  }
+  fade(plane,name,opacity){
+    // Bounded, shared materials. Never mutate a neighbouring contact or speaker.
+    const alpha=Math.min(.99,Math.round(opacity*100)/100)
+    plane.visible=alpha>0
+    if(plane.visible&&plane.material.opacity!==alpha)plane.material=this.print(name,true,alpha)
   }
   shadow(p,w,d,small=false){
     const contact=this.plane(p,this.print('occlusion',true,.99),0,.34,0,Math.max(w*1.24,w+15),small?d*1.43:Math.min(d+108,319))

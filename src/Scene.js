@@ -221,13 +221,13 @@ export class RoomView{
         }
         if(node.dest.x!==dest.x||node.dest.angle!==dest.angle){node.start=node.x;node.startAngle=node.angle??node.dest.angle;node.glide=0}
         node.dest=dest
-        if(slot.small){
-          const p=tablePoint(slot.x,slot.along,.4)
-          node.shadow.position.set(p.x,p.y,p.z)
-          node.shadow.rotation.x=dest.tilt
-        }
-        if(!item.face)this.models.recess(node.body,slot.index)
         const left=slots[slot.index-1],right=slots[slot.index+1]
+        if(slot.small)node.shadow.rotation.x=dest.tilt
+        if(!item.face){
+          const projection=other=>other&&!other.item.face&&other.item.uid!==hold&&Math.abs(other.x-slot.x)<4.2
+            ?Math.max(0,slot.inset-other.inset):0
+          this.models.recess(node.body,(projection(left)+projection(right))/2)
+        }
         node.interior=!node.face&&left&&!left.item.face&&right&&!right.item.face&&
           slot.x-left.x<4.2&&right.x-slot.x<4.2&&left.item.uid!==hold&&right.item.uid!==hold
         node.neighbours=[left?.item.uid,right?.item.uid]
@@ -246,6 +246,38 @@ export class RoomView{
       landing.needsRoom=!!landing.flight||[...this.items.values()].some(n=>n.row===landing.row&&n.glide<1)
     }
     this.wake()
+  }
+  contact(n,lift){
+    const {shadow,shade,body}=n
+    const {x,y,z}=body.position
+    const core=shadow.children[0]
+    if(n.small){
+      // Resolve the case centre along the desk tangent and its normal.
+      const [w,h,d]=sizes[n.format]
+      const along=(z-rack.back)*cos-(y-smallY)*sin
+      const height=Math.max(0,(y-smallY)*cos+(z-rack.back)*sin-d/2)
+      const spread=Math.min(1,height/42)
+      const p=tablePoint(x,along,.4)
+      shadow.position.set(x,p.y,p.z)
+      shadow.scale.set(w*1.24+spread*80,h*1.43+spread*80,1)
+      this.models.fade(shadow,'occlusion',.99*(1-spread)**1.6)
+      this.models.fade(core,'haze',.93*Math.max(0,1-height/14)**2)
+      return
+    }
+    if(shade){
+      shade.position.x=x
+      this.models.fade(shade,'haze',.68*Math.max(0,1-(z-n.dest.z)/100))
+    }
+    // Clip the footprint to the board before FanLayer captures the room.
+    const center=n.face?z-n.h*Math.sin(n.dest.tilt)/2:z
+    const depth=n.face?111:319
+    const back=Math.max(rack.back,center-depth/2),front=Math.min(rack.front,center+depth/2)
+    const overlap=Math.max(0,front-back)
+    const strength=overlap/depth*Math.max(0,1-lift/10)
+    shadow.position.set(x+(n.face?0:Math.sin(n.angle)*n.h/2),shelfY(n.row)+.33,(front+back)/2)
+    shadow.scale.y=overlap
+    this.models.fade(shadow,'occlusion',.99*strength)
+    if(core)this.models.fade(core,'haze',.93*strength)
   }
   removeItem(n){
     this.scene.remove(n.body,n.shadow)
@@ -421,12 +453,6 @@ export class RoomView{
         if(!fly)n.flight=null
       }
       if(!n.face)n.body.scale.y=n.body.scale.x*n.h/sizes.LP[1]
-      if(n.shade){
-        n.shade.position.x=n.x
-        n.shade.visible=n.arrival>.6
-      }
-      const gap=n.face?0:Math.sin(n.angle)*n.h/2
-      if(!n.small)n.shadow.position.set(n.x+gap,.33+floorY,n.dest.z+pull*.35+(n.face?-n.h*Math.sin(n.dest.tilt)/2:0))
       // Dense rows hide the two 315 mm sides, but reveal them as soon as
       // a sleeve comes forward or one of its neighbours leaves.
       const leaf=this.fan?.members.get(id)
@@ -439,7 +465,11 @@ export class RoomView{
       if(leaf||n.exposed)this.models.expose(n,!!leaf&&fan.progress>.43)
       const compact=!leaf&&!this.fan?.exposed.has(id)&&n.interior&&n.arrival===1&&n.glide===1&&!pull&&(!this.hot||!n.neighbours.includes(this.hot))
       if(!n.face)for(const part of n.body.children)part.visible=!!(!compact||part.userData.spine||n.row===1&&part.userData.top)
-      n.shadow.visible=n.arrival>.7&&!compact&&(!leaf||fan.progress<.43)
+      if(compact||n.flight||n.interior&&fan){
+        n.shadow.visible=false
+        if(n.shade)n.shade.visible=false
+      }
+      else this.contact(n,lift)
       if(n.glide<1||n.arrival<1||(!this.reduce&&(n.hover.x!==z||n.hover.v!==0))){
         moving=true
         stable=false
@@ -484,6 +514,7 @@ export class RoomView{
       f.cast.scale.set(spread*width*1.24,spread*h*1.36,1)
       f.cast.position.set(x+11,y-19,-500)
       f.cast.rotation.z=f.g.rotation.z
+      if(!view)this.models.fade(f.cast,'haze',.48-.36*t)
       r.clearDepth()
       r.render(this.overlay,this.ortho)
       if(f.t<1||(!this.reduce&&[f.x,f.y,f.tilt,f.up].some(a=>a.v!==0)))moving=true

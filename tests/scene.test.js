@@ -1,3 +1,5 @@
+import {rack} from '../src/Dimensions.js'
+import {planFan} from '../src/Fan.js'
 import {sample} from './fixtures.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -190,4 +192,121 @@ test('both spindle bores and tape window remain clear through the molded frame',
     for(const x of [-15,15])assert.equal(solid(x),true)
   }
   m.dispose()
+})
+
+function shadowView(){
+  return Object.assign(Object.create(RoomView.prototype),{
+    models:kit(),scene:new THREE.Scene(),items:new Map(),wake(){},time:0,
+    camera:camera(),renderer:{clear(){},render(){}}
+  })
+}
+for(const format of formats.slice(1))test(format+' contacts follow the desk normal in every slot without dimming neighbours',()=>{
+  const v=shadowView()
+  const row=Array.from({length:30},(_,slot)=>({...fresh(albums[0],format),uid:String(slot),slot}))
+  v.reduce=true
+  v.populate([[],[],row],0)
+  v.draw(0)
+  const initial=v.items.get('0').shadow.material
+  for(const [id,n] of v.items){
+    const rest=n.shadow.position.clone(),width=n.shadow.scale.x
+    v.highlight(id)
+    v.draw(16)
+    const delta=n.body.position.clone().sub(n.shadow.position)
+    assert.ok(n.shadow.position.distanceTo(rest)<1e-8)
+    assert.ok(Math.abs(delta.length()-(sizes[format][2]/2+16-.4))<1e-8)
+    assert.ok(n.shadow.scale.x>width&&n.shadow.material.opacity<initial.opacity)
+    assert.equal(n.shadow.children[0].visible,false)
+    assert.equal(v.items.get(id==='0'?'1':'0').shadow.material,initial)
+  }
+  v.highlight(null)
+  v.draw(32)
+  for(const n of v.items.values())assert.equal(n.shadow.material,initial)
+  const shadow=v.items.get('0').shadow
+  v.populate([[],[],row],0,'0')
+  assert.equal(shadow.parent,null)
+  v.populate([[],[],row],0)
+  v.draw(48)
+  assert.equal(v.items.get('0').shadow.material,initial)
+  v.models.dispose()
+})
+test('a held neighbour stops shading a recessed fold, independent of row index',()=>{
+  const v=shadowView(),row=sample(80,'LP')[0]
+  v.populate([row],0)
+  const fold=item=>v.items.get(item.uid).body.children.find(c=>c.userData.spine)
+  const slots=layout(row)
+  const i=slots.findIndex((s,j)=>j>0&&s.inset-slots[j-1].inset>3&&s.inset<=slots[j+1]?.inset)
+  assert.ok(i>0)
+  const edge=fold(row[i])
+  assert.notEqual(edge.material,edge.userData.original)
+  v.populate([row],0,row[i-1].uid)
+  assert.equal(edge.material,edge.userData.original)
+  v.populate([[row[i]]],0)
+  assert.equal(edge.material,edge.userData.original)
+  v.models.dispose()
+})
+test('fan contacts shrink inside the shelf before cache capture and return after cancellation',()=>{
+  const v=shadowView(),row=sample(130,'LP')[0],group=layout(row).slice(-5)
+  v.populate([row],0)
+  v.draw(0)
+  const edge=v.items.get(row.at(-1).uid),initial=edge.shadow.position.clone()
+  assert.ok(v.beginFan(planFan(group,2,group[2].x,-980,980,.533),row.at(-1).uid))
+  let alpha=1
+  for(let t=8;t<340;t+=8){
+    v.draw(t)
+    const s=edge.shadow,next=s.visible?s.material.opacity:0
+    assert.ok(next<=alpha&&alpha-next<.16)
+    if(s.visible)assert.ok(s.position.z+s.scale.y/2<=rack.front+1e-8)
+    if(v.fan.progress>=.43)for(const [,node] of v.fan.nodes)assert.ok(!node.shadow.visible)
+    alpha=next
+  }
+  v.endFan(true)
+  v.draw(350)
+  assert.ok(edge.shadow.visible&&edge.shadow.position.equals(initial))
+  v.models.dispose()
+})
+test('landing a face-out LP restores both contacts, reusing the cached materials',()=>{
+  const v=shadowView(),item={...fresh(albums[0],'LP'),face:true}
+  const rows=[[item]]
+  let cacheSize
+  for(let pass=0;pass<2;pass++){
+    v.populate(rows,0,undefined,item.uid)
+    const node=v.items.get(item.uid)
+    v.time=0;v.draw(0)
+    assert.ok(!node.shadow.visible&&node.shade.material.opacity<.3)
+    for(let t=16;t<=640;t+=16)v.draw(t)
+    assert.ok(node.shadow.visible&&node.shade.visible)
+    v.populate(rows,0,item.uid)
+    assert.ok(!node.shadow.parent&&!node.shade.parent)
+    if(pass)assert.equal(v.models.cache.size,cacheSize)
+    cacheSize=v.models.cache.size
+  }
+  v.models.dispose()
+})
+test('drag across cabinets detaches the old footprint and waits for touchdown',()=>{
+  const v=shadowView(),item={...fresh(albums[0],'CD'),slot:29}
+  const rows=[[],[],[item],[],[],[]]
+  v.overlay=new THREE.Scene()
+  v.populate(rows,0)
+  v.draw(0)
+  const prior=v.items.get(item.uid)
+  v.show(item,'drag')
+  v.populate(rows,0,item.uid)
+  assert.equal(prior.shadow.parent,null)
+  rows[5]=rows[2]
+  rows[2]=[]
+  v.populate(rows,1,item.uid)
+  assert.equal(v.items.size,0)
+  v.populate(rows,1,null,item.uid)
+  v.show(null)
+  assert.equal(v.overlay.children.length,0)
+  const n=v.items.get(item.uid)
+  for(let t=16;t<=640;t+=16){
+    v.draw(t)
+    if(n.flight)assert.ok(!n.shadow.visible)
+  }
+  assert.ok(n.shadow.visible&&n.shadow.material===prior.shadow.material)
+  let disposed=0
+  n.shadow.material.addEventListener('dispose',()=>disposed++)
+  v.models.dispose()
+  assert.equal(disposed,1)
 })
