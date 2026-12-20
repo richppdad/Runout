@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {cabinetWheel,cabinetTarget,advanceCabinet} from '../src/navigation.js'
+import {CabinetTrack,cabinetWheel,cabinetTarget,advanceCabinet} from '../src/navigation.js'
 
 function simulate(){
   const wheel=cabinetWheel(),directions=[]
@@ -98,4 +98,85 @@ test('position is exact and finite even for far targets, long frames and boundar
   assert.equal(axis.position,40);assert.equal(axis.velocity,0)
   assert.equal(cabinetTarget(40,40,1,41),40)
   assert.equal(cabinetTarget(0,0,-1,41),0)
+})
+
+// Capture is optional presentation. Its failure must never strand the live
+// stage, even when the failure occurs before the first frame is scheduled.
+function captureFixture(t){
+  const frames=new Map(),layers=new Set(),warnings=[],rendered=[],captures=[]
+  let id=0
+  const makeNode=()=>({style:{},width:1280,height:640,clientHeight:640,offsetTop:0,
+    setAttribute(){},appendChild(child){child.parent=this},
+    remove(){layers.delete(this)}})
+  const viewport={scrollLeft:0,clientWidth:1280,appendChild(node){layers.add(node)}}
+  const stage={parentElement:viewport,clientWidth:1280,offsetLeft:0,offsetTop:0,style:{visibility:''}}
+  const view={canvas:makeNode(),textureEpoch:0,wakes:0,
+    snapshot(){const node=makeNode();captures.push(node);return node},cabinetSnapshot(rows,page){rendered.push(page);return this.snapshot()},
+    preloadCabinets(){},renderCabinet(rows,page){rendered.push(page)},renderNow(){},wake(){this.wakes++}}
+  t.mock.method(console,'warn',(...args)=>warnings.push(args))
+  const globals={document:{createElement:makeNode},getComputedStyle:()=>({maskImage:'none'}),
+    matchMedia:()=>({matches:false}),requestAnimationFrame:fn=>{frames.set(++id,fn);return id},
+    cancelAnimationFrame:id=>frames.delete(id)}
+  for(const [key,value] of Object.entries(globals)){
+    const descriptor=Object.getOwnPropertyDescriptor(globalThis,key)
+    Object.defineProperty(globalThis,key,{configurable:true,writable:true,value})
+    t.after(()=>descriptor?Object.defineProperty(globalThis,key,descriptor):delete globalThis[key])
+  }
+  const rows=Array.from({length:30},()=>[])
+  const track=new CabinetTrack(stage,view)
+  function step(dt=16){
+    const [id,fn]=frames.entries().next().value
+    frames.delete(id);fn(track.last+dt)
+  }
+  function clean(page,visibility=''){
+    assert.equal(track.running,false);assert.equal(track.frame,0)
+    assert.equal(frames.size,0);assert.equal(track.tiles.size,0);assert.equal(track.layer,null)
+    assert.equal(stage.style.visibility,visibility)
+    assert.equal(layers.size,0);assert.ok(captures.every(node=>node.width===0&&node.height===0))
+    assert.equal(track.axis.position,page);assert.equal(track.axis.velocity,0)
+    assert.equal(rendered.at(-1),page)
+  }
+  return {track,stage,rows,view,step,clean,warnings,frames,layers}
+}
+test('failed initial capture restores the stage and permits another trip',t=>{
+  const f=captureFixture(t)
+  f.view.snapshot=()=>{throw Error('initial capture')}
+  f.track.to(0,3,f.rows)
+  f.clean(3)
+  assert.equal(f.view.wakes,1);assert.equal(f.warnings.length,1)
+  f.view.snapshot=()=>({style:{},remove(){}})
+  f.track.to(3,4,f.rows)
+  for(let n=0;f.track.running&&n<300;n++)f.step()
+  f.clean(4)
+})
+test('failed capture on a later frame settles the newest retarget',t=>{
+  const f=captureFixture(t)
+  f.stage.style.visibility='visible'
+  f.track.to(0,1,f.rows)
+  f.track.to(0,8,f.rows)
+  f.view.cabinetSnapshot=()=>{throw Error('later capture')}
+  f.step()
+  f.clean(8,'visible')
+  assert.equal(f.view.wakes,1);assert.equal(f.warnings.length,1)
+})
+test('long healthy transition retains at most two tiles and settles exactly',t=>{
+  const f=captureFixture(t)
+  f.track.to(0,9,f.rows)
+  let peak=0
+  for(let n=0;f.track.running&&n<600;n++){f.step();peak=Math.max(peak,f.track.tiles.size)}
+  assert.equal(peak,2)
+  f.clean(9)
+  assert.equal(f.warnings.length,0)
+})
+
+test('a failed destination render still releases temporary captures',t=>{
+  const f=captureFixture(t)
+  f.track.to(0,2,f.rows)
+  f.view.cabinetSnapshot=()=>{throw Error('capture')}
+  f.view.renderCabinet=()=>{throw Error('renderer unavailable')}
+  assert.throws(()=>f.step(),/renderer unavailable/)
+  assert.equal(f.track.running,false);assert.equal(f.track.frame,0)
+  assert.equal(f.frames.size,0);assert.equal(f.layers.size,0)
+  assert.equal(f.track.tiles.size,0);assert.equal(f.stage.style.visibility,'')
+  assert.equal(f.view.wakes,1)
 })

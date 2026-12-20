@@ -71,11 +71,13 @@ export class CabinetTrack{
       left:this.left+'px',top:this.top+'px',width:this.clipWidth+'px',height:this.height+'px'})
     v.appendChild(this.layer)
     this.livePage=from
-    this.add(from,this.view.snapshot())
     this.previousVisibility=stage.style.visibility
-    stage.style.visibility='hidden'
     this.running=true
-    this.paint()
+    try{
+      this.add(from,this.view.snapshot())
+      stage.style.visibility='hidden'
+      this.paint()
+    }catch(error){this.recover(error);return}
     this.last=performance.now()
     this.frame=requestAnimationFrame(t=>this.tick(t))
   }
@@ -111,9 +113,14 @@ export class CabinetTrack{
     if(reduced()||this.width!==this.stage.clientWidth||this.bufferWidth!==this.view.canvas.width||this.bufferHeight!==this.view.canvas.height){this.settle();return}
     const done=advanceCabinet(this.axis,(now-this.last)/1000,this.count)
     this.last=now
-    this.paint()
+    try{this.paint()}catch(error){this.recover(error);return}
     if(done)this.settle()
     else this.frame=requestAnimationFrame(t=>this.tick(t))
+  }
+  recover(error){
+    console.warn('Cabinet transition capture failed',error)
+    this.livePage=null
+    this.settle()
   }
   settle(){
     if(!this.running)return

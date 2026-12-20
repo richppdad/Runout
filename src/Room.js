@@ -508,6 +508,7 @@ export function Room({storage}){
         if(Math.hypot(dx,dy)<6)return
         if(e.pointerType==='touch'&&!p.fromCatalog){clearTimeout(p.delay);pending.current=null;return}
         lift(p,e.clientX,e.clientY)
+        return
       }
       last.current={x:e.clientX,y:e.clientY}
       const pos=coord(e.clientX,e.clientY)

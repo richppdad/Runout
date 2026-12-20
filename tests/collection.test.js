@@ -118,3 +118,43 @@ test('V3 storage retains LP orientation, removes table coordinates and safely ov
  check(data.rows,20)
  assert.ok(data.rows.flat().every(i=>i.x===undefined))
 })
+
+test('automatic wraps from preferred cabinet, skips full rows and preserves placement metadata',()=>{
+  const full=Array.from({length:Math.floor(span/3.115)},(_,i)=>({id:'full-'+i,uid:'full-'+i,format:'LP',face:false}))
+  const item={id:'candidate',uid:'candidate',format:'LP',face:true,anchor:25,rating:4.5,note:'keep me'}
+  const rows=[[],[],[],full,full.map(i=>({...i,id:i.id+'b',uid:i.uid+'b'})),[]]
+  const frozen=rows.map(row=>Object.freeze(row.map(i=>Object.freeze(i))))
+  Object.freeze(frozen)
+  const result=automatic(frozen,item,1)
+  assert.equal(result.r,0);assert.equal(result.at,0)
+  assert.deepEqual(result.item,item);assert.equal(result.rows[3],frozen[3])
+  assert.deepEqual(frozen[0],[])
+  assert.equal(automatic(result.rows,{...item,uid:'other'}),null)
+  const moved=automatic(result.rows,item,1)
+  assert.deepEqual(moved,result)
+})
+test('LP capacity, allowTurn and automatic overflow retain the original semantics',()=>{
+  const face={id:'face',uid:'face',format:'LP',face:true}
+  const full=Array.from({length:Math.floor(span/3.115)-1},(_,i)=>({id:'f'+i,uid:'f'+i,format:'LP',face:false}))
+  const rows=[full,full.map(i=>({...i,id:i.id+'b',uid:i.uid+'b'})),[]]
+  assert.equal(place(rows,face,0),null)
+  const turned=place(rows,face,0,3,true)
+  assert.equal(turned.at,3);assert.equal(turned.item.face,false)
+  const overflow=automatic(rows,face)
+  assert.equal(overflow.r,3);assert.equal(overflow.rows.length,6)
+  assert.equal(overflow.item.face,true)
+  assert.equal(rows.length,3)
+})
+test('automatic conversion frees its original table slot and promotes the first waiting case',()=>{
+  const table=Array.from({length:32},(_,i)=>({id:'cd'+i,uid:'cd'+i,format:'CD',face:true,slot:i<30?i:undefined,rating:3,note:'note'}))
+  const rows=[[],[],table,[],[],[]]
+  const result=automatic(rows,{...table[7],format:'LP',face:false,anchor:42},1)
+  assert.equal(result.r,3);assert.equal(result.at,0)
+  assert.equal(result.rows[2].find(i=>i.uid==='cd30').slot,7)
+  assert.equal(result.rows[2].find(i=>i.uid==='cd31').slot,undefined)
+  assert.equal(result.item.rating,3);assert.equal(result.item.note,'note');assert.equal(result.item.anchor,42)
+  assert.equal(table[7].slot,7)
+  const back=place(result.rows,{...result.item,format:'Кассета'},5,4)
+  assert.equal(back.r,5);assert.equal(back.item.slot,4);assert.equal(back.item.face,true)
+  assert.ok(!('anchor' in back.item));assert.equal(back.rows[3].length,0)
+})

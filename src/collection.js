@@ -95,9 +95,13 @@ export function without(rows,uid){
 export function place(rows,item,r,at=Infinity,allowTurn=false){
   if(!Number.isInteger(r)||r<0||r>rows.length+2||smallRow(r)!==(item.format!=='LP'))return null
   if(rows.some(row=>row.some(i=>i.id===item.id&&i.uid!==item.uid)))return null
-  const next=without(rows,item.uid).slice()
+  return placePrepared(without(rows,item.uid),item,r,at,allowTurn)
+}
+// The duplicate check and removal are shared by every candidate shelf.
+function placePrepared(rows,item,r,at=Infinity,allowTurn=false){
+  const next=rows.slice()
   if(next.length<=r)next.push(...empty())
-  const row=next[r]=next[r].slice()
+  const row=next[r]
   if(smallRow(r)){
     const slot=Number.isInteger(at)&&at>=0&&at<deskSize?at:undefined
     const incoming={...item,face:true,slot}
@@ -108,21 +112,24 @@ export function place(rows,item,r,at=Infinity,allowTurn=false){
     return {rows:next,r,at:pos,item:next[r][pos]}
   }
   const free=span-used(row)
-  if(!smallRow(r)&&allowTurn&&footprint(item)>free)item={...item,face:false}
+  if(allowTurn&&footprint(item)>free)item={...item,face:false}
   if(footprint(item)>free+1e-6)return null
   const pos=clamp(at,0,row.length)
-  row.splice(pos,0,item)
+  next[r]=row.slice()
+  next[r].splice(pos,0,item)
   return {rows:next,r,at:pos,item}
 }
 export function automatic(rows,item,preferred=0){
   if(rows.some(row=>row.some(i=>i.id===item.id&&i.uid!==item.uid)))return null
+  const prepared=without(rows,item.uid)
   for(let n=0;n<rows.length;n++){
     const r=(n+preferred*3)%rows.length
-    if(smallRow(r)!==(item.format!=='LP'))continue
-    const result=place(rows,item,r)
+    if(!Number.isInteger(r)||r<0||smallRow(r)!==(item.format!=='LP'))continue
+    const result=placePrepared(prepared,item,r)
     if(result)return result
   }
-  return place(rows,item,rows.length+(item.format==='LP'?0:2))
+  const r=rows.length+(item.format==='LP'?0:2)
+  return smallRow(r)===(item.format!=='LP')?placePrepared(prepared,item,r):null
 }
 export function insertion(rows,item,r,x){
   if(smallRow(r))return place(rows,item,r,x)

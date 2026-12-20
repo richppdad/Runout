@@ -76,7 +76,7 @@ export function rest(slot){
   return {x:x-shift/2,y:halfH+rack.lift,z,angle,tilt}
 }
 export function hit(slot,j,cells=[]){
-  const dst=rest(slot), {small,shift,h,step}=slot
+  const dst=rest(slot), {small,h,step}=slot
   if(small)return tableRect(slot.item.slot??slot.index,slot.w+8,h+6,slot.d)
   if(slot.item.face){
     const edge=side=>project({x:slot.w/2,
@@ -90,13 +90,11 @@ export function hit(slot,j,cells=[]){
   const mid=base-eye+(eye-shelfY(j)-dst.y)*factor
   const height=h*Math.cos(dst.angle)*factor
   let left=(dst.x-step/2)*factor,right=(dst.x+step/2)*factor
-  if(!slot.item.face){
-    const prev=cells[slot.index-1],next=cells[slot.index+1]
-    const back=dst.x*frontZ/(frontZ-dst.z+slot.d/2)
-    const middle=other=>(dst.x*factor+(other.x-other.shift/2)*frontZ/(frontZ+other.inset))/2
-    left=prev&&!prev.item.face?middle(prev):Math.min(left-3,back)
-    right=next&&!next.item.face?middle(next):Math.max(right+4,back)
-  }
+  const prev=cells[slot.index-1],next=cells[slot.index+1]
+  const back=dst.x*frontZ/(frontZ-dst.z+slot.d/2)
+  const middle=other=>(dst.x*factor+(other.x-other.shift/2)*frontZ/(frontZ+other.inset))/2
+  left=prev&&!prev.item.face?middle(prev):Math.min(left-3,back)
+  right=next&&!next.item.face?middle(next):Math.max(right+4,back)
   return {left:50+left*100/W,width:(right-left)*100/W,top:100*(mid-height/2)/H,height:100*height/H}
 }
 export function spring(s,target,dt,k=228,b=24){
@@ -352,8 +350,7 @@ export class RoomView{
   }
   highlight(id){this.hot=id;this.wake()}
   show(item,kind,at={x:0,y:0}){
-    if(this.fore)this.overlay.remove(this.fore.g)
-    if(this.fore)this.overlay.remove(this.fore.cast)
+    if(this.fore)this.overlay.remove(this.fore.g,this.fore.cast)
     this.fore=null
     if(item){
       const spine=kind==='drag'&&item.format==='LP'&&!item.face
@@ -406,7 +403,7 @@ export class RoomView{
       const roll=n.angle+rocking*.044*fly
       n.body.rotation.set(angle,n.face?0:-Math.PI/2,roll,'ZXY')
       const reach=n.face&&!n.small?682:531
-      const worldZ=n.small?n.dest.z+pull*sin+travel*80:n.dest.z+pull+travel*(n.needsRoom?reach:Math.min(63,reach))
+      const worldZ=n.small?n.dest.z+pull*sin+travel*80:n.dest.z+pull+travel*(n.needsRoom?reach:63)
       // Seating is a translation along the sleeve depth. Finish the lift
       // before touching the inclined neighbours, including in reduced motion.
       const lift=n.small?pull*cos+travel*52:n.face?travel*12:n.needsRoom?2*smooth(clamp((travel-.77)/.23,0,1)):0
