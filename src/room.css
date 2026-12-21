@@ -330,3 +330,55 @@ header .tools{position:absolute;left:50%;transform:translateX(-50%)}
 .mineLocations{padding:0 7px 6px 64px;text-align:left}
 .mineLocation{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:32px;padding:4px 8px;border-radius:9px;color:var(--muted);font-size:13px;text-align:left}
 .mineLocation:hover,.mineLocation:focus-visible,.result.drawerTarget{background:#fff0d610;color:#fff9ec}
+
+/* Cabinet metadata lives in the gap above the existing projected rack.
+   No changes to stage geometry or the existing header. */
+.room{
+ --cabinet-crown:calc(50svh - var(--lim) * .193);
+ --cabinet-search-bottom:calc((var(--top) + env(safe-area-inset-top) + clamp(39px,3.45vw,54px))/2);
+ --cabinet-gap:calc(var(--cabinet-crown) - var(--cabinet-search-bottom));
+ --cabinet-name-size:clamp(14px,calc(var(--cabinet-gap) * .70),29px);
+ --cabinet-button-size:clamp(18px,calc(var(--cabinet-gap) * .90),30px)
+}
+.cabinetName{
+ position:absolute;z-index:5;left:50%;top:calc(var(--cabinet-search-bottom) + var(--cabinet-gap) * .58);
+ transform:translate(-50%,-50%);display:flex;align-items:center;gap:clamp(5px,.9vw,13px);
+ font:400 var(--cabinet-name-size)/1.15 Raleway,Arial,sans-serif;color:#f2e3d0;
+ max-width:min(84vw,640px);width:max-content
+}
+.cabinetTitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.cabinetEditButton{
+ flex:none;width:var(--cabinet-button-size);height:var(--cabinet-button-size);border:1px solid #f2e3d052;
+ border-radius:50%;color:#f2e3d0c7;gap:0;touch-action:manipulation
+}
+.cabinetEditButton svg{width:calc(var(--cabinet-button-size) * .56);height:auto}
+.cabinetEditButton:hover,.cabinetEditButton:focus-visible{color:#fff2df;background:#f4e4d011;border-color:#f2e3d099}
+.cabinetEditButton:active{background:#f4e4d025}
+.cabinetEditButton:focus-visible{outline:1px solid #f2e3d0;outline-offset:2px}
+.cabinetField{font:inherit;color:inherit;border-bottom:1px solid #f2e3d078;outline:none;width:clamp(106px,12.3vw,240px);min-width:0;padding:0 3px 2px}
+.cabinetField::placeholder{color:#f2e3d0b5}
+.cabinetField::selection{background:#dfc29a46;color:#fff2df}
+.cabinetNameError{position:absolute;top:100%;left:0;font:12px 'PT Sans',sans-serif;color:#ffcfac;white-space:nowrap}
+.mineBar{flex-wrap:wrap;gap:6px}
+.mineFilters{min-width:0;display:flex;gap:5px;flex:1 1 240px;justify-content:flex-end}
+.mineFilters select{min-width:0;max-width:50%;flex:1 1 0;text-overflow:ellipsis}
+.mineLocation span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:760px),(max-aspect-ratio:1/1){
+ .room{--cabinet-search-bottom:calc((var(--top) + env(safe-area-inset-top) + 38px)/2)}
+}
+@media(max-width:420px) and (orientation:portrait){
+ .room{--cabinet-search-bottom:calc(var(--top) + 41px)}
+ .cabinetField{width:min(50vw,240px)}
+}
+@media(max-width:520px) and (orientation:portrait){
+ .room:has(.firstAlbum){--cabinet-search-bottom:calc(var(--top) + 41px)}
+}
+@media(max-height:500px) and (orientation:landscape){
+ .room{--cabinet-search-bottom:36px}
+}
+/* At very short wide viewports the vertical gap cannot hold a legible title.
+   Use only the unused right side of the header, without moving either control. */
+@media(max-height:420px) and (min-aspect-ratio:9/5){
+ .cabinetName{left:auto;right:3vw;top:calc(var(--top)/2);transform:translateY(-50%);max-width:25vw;--cabinet-name-size:14px;--cabinet-button-size:20px;gap:4px}
+ .cabinetField{width:100%;min-width:0}
+}

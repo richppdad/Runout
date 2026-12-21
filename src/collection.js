@@ -11,6 +11,7 @@ export const width=rack.width, span=width-2*rack.sideInset, pitch=rack.pitch, he
 export const empty=()=>[[],[],[]]
 export const key='runout.collection.6'
 export const unplacedBackupKey=key+'.backup.unplaced'
+export const cabinetNamesBackupKey=key+'.backup.names'
 export const smallRow=r=>r%3===2
 export const pageOf=r=>Math.floor(r/3)
 export const footprint = i => i.face?sizes[i.format][0]+rack.faceGap:sizes[i.format][2]+rack.spineGap
@@ -164,6 +165,36 @@ export function fresh(a,format=a.format,existing){
   return {uid:globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2),id:a.id,format,face:format!=='LP'}
 }
 
+export const cabinetNameLimit=30
+const invalidName=/[\p{Cc}\p{Cs}\u2028\u2029\u202a-\u202e\u2066-\u2069]/u
+const segmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter(undefined,{granularity:'grapheme'}):null
+const nameSegments=value=>segmenter?Array.from(segmenter.segment(value),part=>part.segment):
+  value.match(/(?:[^\p{M}]\p{M}*|\p{M}+)/gu)||[]
+export function cabinetInput(value){
+  if(typeof value!=='string'||invalidName.test(value))return null
+  return nameSegments(value).slice(0,cabinetNameLimit).join('')
+}
+function validCabinetName(value){
+  return typeof value==='string'&&cabinetInput(value)===value
+}
+export const cabinetDefault=page=>'Шкаф '+(page+1)
+export const cabinetTitle=(names,page)=>names?.[page]||cabinetDefault(page)
+export const cabinetLabel=(names,page)=>names?.[page]&&names[page]!==cabinetDefault(page)?names[page]+' · '+cabinetDefault(page):cabinetDefault(page)
+
+function decodeNames(value,pages){
+  if(value===undefined)return {names:undefined,damaged:false}
+  if(!value||typeof value!=='object'||Array.isArray(value))return {damaged:true}
+  const names={}
+  let damaged=false
+  for(const [id,name] of Object.entries(value)){
+    const page=Number(id)
+    if(!Number.isInteger(page)||page<0||page>=pages||String(page)!==id||
+      !validCabinetName(name)||!name||name.trim()!==name){damaged=true;continue}
+    names[id]=name
+  }
+  return {names:Object.keys(names).length?names:undefined,damaged}
+}
+
 export const dailyLimit=10
 export const noteLimit=10
 export const words=s=>s.match(/\S+/gu)?.length||0
@@ -225,7 +256,9 @@ function decode(data,day){
   }
   const unplaced=records.size!==placed.size
   if(unplaced)for(const id of records.keys())if(!placed.has(id))records.delete(id)
-  return {state:roll({records,rows,page,unlockedShelves,limitDate,dailyCount,limitExhausted:dailyCount>=dailyLimit},day),unplaced}
+  const {names,damaged:namesDamaged}=decodeNames(data.cabinetNames,unlockedShelves)
+  return {state:roll({records,rows,page,unlockedShelves,limitDate,dailyCount,limitExhausted:dailyCount>=dailyLimit,
+    ...(names?{cabinetNames:names}:{})},day),unplaced,namesDamaged}
 }
 
 export function load(store,day=localDay()){
@@ -244,13 +277,14 @@ export function load(store,day=localDay()){
   if(version===6){
     const decoded=decode(data,day)
     if(!decoded.state)return decoded
-    const {state,unplaced}=decoded
-    if(unplaced){
+    const {state,unplaced,namesDamaged}=decoded
+    if(unplaced||namesDamaged){
       // Preserve the exact original bytes, never overwrite a previous backup.
       // If backup cannot be written AND read back, the cleaned view is session-only.
       try{
         for(let n=0;;n++){
-          const backup=n?unplacedBackupKey+'.'+n:unplacedBackupKey
+          const base=unplaced?unplacedBackupKey:cabinetNamesBackupKey
+          const backup=n?base+'.'+n:base
           const existing=store.getItem(backup)
           if(existing===raw)break
           if(existing!==null&&existing!==undefined)continue
@@ -259,6 +293,7 @@ export function load(store,day=localDay()){
           break
         }
       }catch{state.blocked='backup'}
+      if(namesDamaged&&!state.blocked)state.namesRecovered=true
     }
     return state
   }
@@ -318,8 +353,9 @@ function migrate(data,version,day){
 }
 export function save(store,state){
   if(state.blocked)return false
-  const {records,rows,page,limitDate,dailyCount,unlockedShelves}=state
-  store.setItem(key,JSON.stringify({version:6,records:[...records.values()],rows,page,limitDate,dailyCount,unlockedShelves}))
+  const {records,rows,page,limitDate,dailyCount,unlockedShelves,cabinetNames}=state
+  store.setItem(key,JSON.stringify({version:6,records:[...records.values()],rows,page,limitDate,dailyCount,unlockedShelves,
+    ...(cabinetNames?{cabinetNames}:{})}))
   return true
 }
 
@@ -362,6 +398,20 @@ export function change(state,action,day=localDay()){
   const pages=pageCount(rows),threshold=goal(pages)
   if(type==='day'||action.cancelled)return {state:s}
   if(type==='page')return Number.isInteger(action.page)?{state:{...s,page:clamp(action.page,0,pages-1)}}:fail('stale')
+  if(type==='rename'){
+    const target=action.page,value=action.name
+    if(!Number.isInteger(target)||target<0||target>=pages)return fail('stale')
+    if(typeof value!=='string'||invalidName.test(value)||!validCabinetName(value.trim()))return fail('metadata')
+    const name=value.trim()
+    if(name===(s.cabinetNames?.[target]||''))return {state:s}
+    const names={...s.cabinetNames}
+    if(name)names[target]=name
+    else delete names[target]
+    const next={...s}
+    if(Object.keys(names).length)next.cabinetNames=names
+    else delete next.cabinetNames
+    return {state:next}
+  }
   if(type==='expand'){
     if(progress(rows)<threshold)return fail('locked')
     return {unlocked:true,state:{...s,rows:[...rows,...empty()],page:pages,unlockedShelves:pages+1}}

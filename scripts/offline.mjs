@@ -29,11 +29,12 @@ const [three]=await build({
 })
 const js=libs.map(file=>script(read('node_modules/'+file))).join('\n')+
   script(three.output[0].code)+script('(()=>{const __RUNOUT_ASSETS__='+JSON.stringify(assets)+';\n'+app+'})()')
-const notices=['react','react-dom','three','@fontsource/lora','@fontsource/pt-sans'].map(name=>name+'\n'+read('node_modules/'+name+'/LICENSE')).join('\n\n')
+const notices=['react','react-dom','three','@fontsource/lora','@fontsource/pt-sans'].map(name=>name+'\n'+read('node_modules/'+name+'/LICENSE')).join('\n\n')+'\n\nRaleway Regular (Fontsource 5.3.1)\n'+read('src/fonts/Raleway-OFL.txt')
 const template=read('index.html')
 const entry='<script type="module" src="/src/main.js"></script>'
 if(template.split(entry).length!==2||!app.includes('__RUNOUT_ASSETS__'))throw Error('Missing entry or asset resolver')
 const html=template.replace('</head>',()=>'<style>'+css+'</style></head>').replace(entry,()=>js)
   .replace('</body>',()=>'<template id="licenses">'+notices.replaceAll('&','&amp;').replaceAll('<','&lt;')+'</template></body>')
-writeFileSync('Runout-Beta-1.6.2.html',html)
-console.log('Runout-Beta-1.6.2.html · '+Object.keys(assets).length+' embedded covers and materials')
+const outputFile=process.argv[2]||'Runout-Beta-1.6.3.html'
+writeFileSync(outputFile,html)
+console.log(outputFile+' · '+Object.keys(assets).length+' embedded covers and materials')

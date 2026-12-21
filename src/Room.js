@@ -1,17 +1,20 @@
 import React from 'react'
 import {albums} from './albums.js'
 import {rack,shelfY} from './Dimensions.js'
-import {sizes,headroom,width,createCollection,dailyLimit,noteLimit,words,catalog,clamp,cover,formats,fresh,insertion,copyPlan,layout,load,locate,matches,pageCount,localDay,span,used,pageOf,smallRow,footprint,deskSize,goal} from './collection.js'
+import {sizes,headroom,width,createCollection,dailyLimit,noteLimit,words,catalog,clamp,cover,formats,fresh,insertion,copyPlan,layout,load,locate,matches,pageCount,localDay,span,used,pageOf,smallRow,footprint,deskSize,goal,cabinetLabel} from './collection.js'
 import {RoomView,W,H,base,hit,planeFactor,frontZ,tableSlot,tablePolygon} from './Scene.js'
 
 import {installFan} from './FanInput.js'
 import {CabinetTrack,cabinetTarget,slideHeldAlbum,clickSound,useCabinetSwipe} from './navigation.js'
-import {CabinetControls,cabinetIsEmpty,SearchTrigger,SearchQuota,CabinetExpansion} from './MinimalInterface.js'
+import {CabinetControls,cabinetIsEmpty,SearchTrigger,SearchQuota,CabinetExpansion,CabinetName} from './MinimalInterface.js'
+
+import {indexLocations,mineResults,mineSorts} from './cabinetOrganization.js'
 
 const el=React.createElement
 const {useState,useRef,useLayoutEffect,useEffect}=React
 const icons={
   down:'M5 9l7 7 7-7',
+  pencil:'M4 20l4.5-1 12-12-3.5-3.5-12 12L4 20zm11-14 3.5 3.5M5 16l3 3',check:'M5 12l5 5L19 7',
   search:'M17 17l5 5 M19 10.8a8.2 8.2 0 1 1-16.4 0 8.2 8.2 0 1 1 16.4 0Z',
   plus:'M12 4v16M4 12h16',close:'M5 5l14 14M5 19 19 5',left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',
   list:'M4 4v16M8 4v16M12 4v16M16 4l5 15',trash:'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7',
@@ -37,6 +40,7 @@ const warnings={
   json:'Не удалось прочитать запись коллекции. Оригинал сохранён.',
   invalid:'Часть данных повреждена. Показаны доступные записи, оригинал сохранён.',
   backup:'Не удалось создать резервную копию прежней библиотеки. Исходные данные сохранены.',
+  names:'Некорректные названия шкафов исключены. Исходные данные сохранены в резервной копии.',
   quota:'В хранилище нет свободного места. Действия, которые не удалось сохранить, не применены.',
   write:'Не удалось записать изменения. Действия, которые не удалось сохранить, не применены.'
 }
@@ -195,28 +199,22 @@ export function Room({storage}){
   const [warning,setWarning]=useState(null)
   const [collection]=useState(()=>createCollection(load(storage),storage,setWarning))
   const state=React.useSyncExternalStore(collection.subscribe,collection.get)
-  const {rows,page}=state
-  const problem=state.blocked||warning
+  const {rows,page,cabinetNames}=state
+  const problem=state.blocked||warning||(state.namesRecovered?'names':null)
   const [fallback,setFallback]=useState(false)
   const [panel,setPanel]=useState(null),[expanded,expand]=useState(false)
   const [q,setQ]=useState(''),[format,setFormat]=useState('')
   const [active,setActive]=useState(null),[drag,setDrag]=useState(null)
   const [draft,setDraft]=useState(null)
   const [mineOpen,setMineOpen]=useState(null),[drawerTarget,setDrawerTarget]=useState(null)
+  const [minePage,setMinePage]=useState(null),[mineSort,setMineSort]=useState('position')
   const drawerFocus=useRef(null)
   const fan=useRef(),peek=useRef(),[note,setNote]=useState(null)
   const [slice,setSlice]=useState(40)
   const canvas=useRef(),stage=useRef(),viewport=useRef(),view=useRef(),input=useRef(),closeButton=useRef()
   const revealFrame=useRef(),revealTimer=useRef()
   const pending=useRef(),timer=useRef(),arrive=useRef(),restore=useRef(),last=useRef(),scroll=useRef(null)
-  const locations=React.useMemo(()=>{
-    const index=new Map()
-    rows.forEach((row,r)=>row.forEach(item=>{
-      if(!index.has(item.id))index.set(item.id,[])
-      index.get(item.id).push({item,r})
-    }))
-    return index
-  },[rows])
+  const locations=React.useMemo(()=>indexLocations(rows),[rows])
   const owned=React.useMemo(()=>{
     const here=new Map()
     for(let r=page*3;r<page*3+3;r++)for(const item of rows[r])here.set(item.id,{item,r})
@@ -260,7 +258,7 @@ export function Room({storage}){
   }
   function search(mode='catalog',open=false){
     expand(open||mode!=='catalog')
-    announce(null);setNote(null);setPanel(mode);setQ('');setSlice(40);setMineOpen(null);setDrawerTarget(null)
+    announce(null);setNote(current=>current?.undo?current:null);setPanel(mode);setQ('');setSlice(40);setMineOpen(null);setDrawerTarget(null)
   }
   function goRelative(direction){
     const track=transition.current,snapshot=collection.get()
@@ -578,6 +576,7 @@ export function Room({storage}){
       if(p){clearTimeout(p.delay);pending.current=null;if(p.lifted)dismiss()}
     }
     function keydown(e){
+      if(e.defaultPrevented||e.target?.closest?.('.cabinetName'))return
       if(e.key==='Escape'){e.preventDefault();dismiss();return}
       if((active||panel)&&e.key==='Tab'){
         const scope=active?'.detail':'.catalog'
@@ -684,14 +683,16 @@ export function Room({storage}){
   // mounted for focus restoration without laying out every spine per keystroke.
   const shelfControls=React.useMemo(()=>[shelf(0),shelf(1),shelf(2)],
     [active?null:visible,page,drag,panel,fallback,active?.uid])
-  const hits=!panel?[]:panel==='drawer'?overflow.map(item=>({item,r:page*3+2,a:catalog.get(item.id)})):
-    (panel==='mine'?[...locations.keys()].map(id=>catalog.get(id)):albums).map(a=>({a,...owned.get(a.id)}))
-  const results=panel?hits.filter(v=>matches(v.a,q)):[]
+  const mine=React.useMemo(()=>panel==='mine'?mineResults(locations,state.records,{page:minePage,sort:mineSort,query:q}):[],
+    [panel,locations,state.records,minePage,mineSort,q])
+  const hits=!panel||panel==='mine'?[]:panel==='drawer'?overflow.map(item=>({item,r:page*3+2,a:catalog.get(item.id)})):
+    albums.map(a=>({a,...owned.get(a.id)}))
+  const results=panel==='mine'?mine:hits.filter(v=>matches(v.a,q))
   function searchDraft(a){
     return {type:state.records.has(a.id)?'copy':'add',page}
   }
-  function inspectResult({a,item}){
-    if(panel==='mine'){selectMine(a.id);return}
+  function inspectResult({a,item,entries}){
+    if(panel==='mine'){selectMine(a.id,entries);return}
     if(item)inspect(item)
     else inspect(fresh(a,format||a.format),undefined,searchDraft(a))
   }
@@ -704,31 +705,31 @@ export function Room({storage}){
     setPanel(null)
     reveal(found.item,found.r)
   }
-  function selectMine(id){
-    const entries=locations.get(id)||[]
+  function selectMine(id,entries){
     if(entries.length===1)selectLocation(entries[0].item.uid)
     else if(entries.length>1)setMineOpen(current=>current===id?null:id)
   }
   function locationLabel({item,r},queued=false){
-    return 'Шкаф '+(pageOf(r)+1)+' · '+fmt(item.format)+(queued?' · Ящик':'')
+    return cabinetLabel(cabinetNames,pageOf(r))+' · '+fmt(item.format)+' · '+(queued?'Ящик':label(r))
   }
-  function mineResult(a){
-    const entries=locations.get(a.id),multiple=entries.length>1,open=multiple&&mineOpen===a.id
-    const select=()=>selectMine(a.id)
+  function mineResult({a,entries}){
+    const multiple=entries.length>1,open=multiple&&mineOpen===a.id
+    const select=()=>selectMine(a.id,entries)
     const info=entry=>locationLabel(entry,smallRow(entry.r)&&entry.item.slot===undefined)
     return el('div',{key:a.id,className:'mineResult'},
       el('div',{className:'result'},
         el('button',{className:'preview',onClick:select,'aria-label':'Найти '+a.title},el('img',{src:cover(a),alt:'',loading:'lazy'})),
         el('button',{className:'text',onClick:select,'aria-expanded':multiple?open:undefined},
-          el('strong',null,a.title),el('small',null,a.artist+' · '+a.year+' · '+(multiple?entries.length+' экз.':info(entries[0])))),
+          el('strong',null,a.title),el('small',{title:multiple?undefined:info(entries[0])},a.artist+' · '+a.year+' · '+(multiple?entries.length+' экз.':info(entries[0])))),
         el('button',{className:'round',onClick:select,'aria-expanded':multiple?open:undefined,
           'aria-label':multiple?'Расположения · '+a.title:'Показать '+a.title},icon(multiple?'down':'right',18))),
       open&&el('div',{className:'mineLocations'},...entries.map(entry=>el('button',{
         key:entry.item.uid,className:'mineLocation',onClick:()=>selectLocation(entry.item.uid),
-        'aria-label':info(entry)},el('span',null,info(entry)),icon('right',16)))))
+        'aria-label':info(entry),title:info(entry)},el('span',null,info(entry)),icon('right',16)))))
   }
-  function result({a,item,r}){
-    if(panel==='mine')return mineResult(a)
+  function result(hit){
+    if(panel==='mine')return mineResult(hit)
+    const {a,item,r}=hit
     const id=item||fresh(a,format||a.format)
     const intent=item?{type:'move'}:searchDraft(a)
     return el('div',{className:'result'+(panel==='drawer'&&drawerTarget===item?.uid?' drawerTarget':''),key:item?.uid||a.id},
@@ -764,11 +765,18 @@ export function Room({storage}){
           el('button',{className:'end',type:'button',onClick:()=>full?dismiss():expand(true),'aria-label':full?'Закрыть поиск':'Показать каталог'},icon(full?'close':'down',17)),
           el(SearchQuota,{left})),
         full&&el('div',{className:'matches glass'},
-        panel!=='drawer'&&el('div',{className:'bar'},
+        panel!=='drawer'&&el('div',{className:'bar'+(panel==='mine'?' mineBar':'')},
           el('div',{className:'tabs',style:{'--part':panel==='mine'?1:0}},...['catalog','mine'].map((tab,i)=>el('button',{key:tab,className:panel===tab?'selected':'',onClick:()=>search(tab,true)},i?'Мои · '+count:'Каталог'))),
-          panel==='catalog'&&el('label',{className:'formatLabel'},el('span',null,'Формат'),el('select',{className:'filters','aria-label':'Формат при добавлении',value:format,onChange:e=>setFormat(e.target.value)},...['',...formats].map(f=>el('option',{key:f,value:f},fmt(f)||'Авто'))))),
+          panel==='catalog'&&el('label',{className:'formatLabel'},el('span',null,'Формат'),el('select',{className:'filters','aria-label':'Формат при добавлении',value:format,onChange:e=>setFormat(e.target.value)},...['',...formats].map(f=>el('option',{key:f,value:f},fmt(f)||'Авто')))),
+          panel==='mine'&&el('div',{className:'mineFilters'},
+            el('select',{className:'filters','aria-label':'Фильтр по шкафу',value:minePage===null?'':String(minePage),
+              onChange:e=>{setMinePage(e.target.value===''?null:Number(e.target.value));setSlice(40);setMineOpen(null)}},
+              el('option',{value:''},'Все шкафы'),...Array.from({length:pages},(_,p)=>el('option',{key:p,value:String(p)},cabinetLabel(cabinetNames,p)))),
+            el('select',{className:'filters','aria-label':'Сортировка альбомов',value:mineSort,
+              onChange:e=>{setMineSort(e.target.value);setSlice(40)}},...mineSorts.map(([id,text])=>el('option',{key:id,value:id},text))))),
+
         el('div',{className:'results'},...results.slice(0,slice).map(result),
-          !results.length&&el('p',null,panel==='mine'&&!count?'Коллекция пока пуста':'Ничего не найдено'),
+          !results.length&&el('p',null,panel==='mine'&&!count?'Коллекция пока пуста':panel==='mine'&&minePage!==null&&!q?'В этом шкафу пока нет альбомов':'Ничего не найдено'),
           results.length>slice&&el('button',{className:'secondary',onClick:()=>setSlice(slice+40)},'Показать ещё')),
         panel==='mine'&&el(CabinetExpansion,{count,threshold,pages,page,open:expandCabinet,icon}))))
   }
@@ -805,7 +813,11 @@ export function Room({storage}){
     !panel&&!active&&el('header',null,el('span',{className:'wordmark'},'Runout'),
       moving?el('div',{className:'tools glass'},el('button',{className:'add',onClick:dismiss,title:'Отмена','aria-label':'Отмена'},icon('close',20))):
         el(SearchTrigger,{open:()=>search(),icon,empty:vacant})),
-    !panel&&!active&&el(CabinetControls,{page,pages,go,goRelative,icon}),
+    !panel&&!active&&!moving&&el(CabinetName,{key:page,page,names:cabinetNames,icon,rename:(target,name)=>{
+      if(collection.get().page!==target)return false
+      return !collection.apply({type:'rename',page:target,name}).error
+    }}),
+    !panel&&!active&&el(CabinetControls,{page,pages,go,goRelative,icon,names:cabinetNames}),
     !panel&&!active&&drag?.manual&&el('div',{className:'placementFormats glass'},
       el('div',{className:'versions',style:{'--part':formats.indexOf(drag.item.format)}},...formats.map(f=>
         el('button',{key:f,'aria-pressed':f===drag.item.format,onClick:()=>centerItem(f===drag.item.format?drag.item:fresh(catalog.get(drag.item.id),f,drag.item),drag.intent)},fmt(f))))),

@@ -1,19 +1,25 @@
 // Headless integration check of React events in the saved HTML. WebGL and DOM are mocked.
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm')
-const html=fs.readFileSync('Runout-Beta-1.6.2.html','utf8')
+const html=fs.readFileSync(process.argv[2]||'Runout-Beta-1.6.3.html','utf8')
 class Element{
  constructor(tag,doc,ns='http://www.w3.org/1999/xhtml'){
    this.nodeType=1;this.nodeName=this.tagName=tag.toUpperCase();this.ownerDocument=doc;this.namespaceURI=ns;this.children=[];this.events={};this.style={setProperty(k,v){this[k]=v}};this.attributes={};this.dataset={}
  }
  get options(){return this.children}
+ get value(){return this._value??this.attributes.value??''}
+ set value(v){this._value=String(v)}
+ get type(){return this.attributes.type||'text'}
+ set type(v){this.attributes.type=v}
  get clientWidth(){return 3004}
  get scrollWidth(){return 3004}
  matches(){return false}
  focus(){doc.activeElement=this}
+ select(){}
+ contains(n){return this.all.includes(n)}
  getContext(){return {fillText(){}}}
  get firstChild(){return this.children[0]||null}
  get lastChild(){return this.children.at(-1)||null}
- appendChild(n){n.parentNode=this;this.children.push(n);return n}
+ appendChild(n){if(n.parentNode?.children.includes(n))n.parentNode.removeChild(n);n.parentNode=this;this.children.push(n);return n}
  removeChild(n){this.children.splice(this.children.indexOf(n),1)}
  insertBefore(n,b){n.parentNode=this;this.children.splice(this.children.indexOf(b),0,n)}
  setAttribute(k,v){this.attributes[k]=v}
@@ -26,7 +32,7 @@ class Element{
  getBoundingClientRect(){return {x:0,y:0,left:0,right:3004,top:0,width:3004,height:1502,bottom:1502}}
  get all(){return [this,...this.children.flatMap(n=>n.all)]}
 }
-const doc=new Element('document');doc.nodeType=9
+const doc=new Element('document');doc.nodeType=9;doc.oninput=null
 doc.createElement=t=>new Element(t,doc)
 doc.createElementNS=(ns,t)=>new Element(t,doc,ns)
 doc.createTextNode=t=>Object.assign(new Element('#text',doc),{nodeType:3,nodeValue:t})
@@ -330,7 +336,7 @@ async function test(){
  assert.equal(all('mineResult').length,2)
  await click(by('Расположения · Kid A'))
  assert.equal(all('mineLocation').length,3)
- await click(by('Шкаф 2 · Кассета'));waitFrame()
+ await click(by('Шкаф 2 · Кассета · Стол'));waitFrame()
  assert.equal(snapshot().page,1)
  assert.equal(all('detail').length,0)
  await search();await click(all('tabs')[0].children[1])
@@ -365,6 +371,59 @@ async function test(){
  assert.equal(snapshot().dailyCount,10)
  console.log('B1: contextual search, zero quota, copy, shared metadata, independent format, failed write, undo, cancel, navigation, thumbnail drag, repeat and cross-cabinet move OK')
 
+ // Cabinet organization: editorial controls are independent of physical data.
+ const beforeName=snapshot(),currentPage=beforeName.page
+ await click(by('Переименовать шкаф'))
+ assert.ok(by('Название шкафа'))
+ assert.equal(doc.activeElement,by('Название шкафа'))
+ const inputName=async value=>{
+   const field=by('Название шкафа');Object.getOwnPropertyDescriptor(Element.prototype,'value').set.call(field,value)
+   await fire(field,'input')
+ }
+ await inputName(' Любимое ')
+ await click(by('Сохранить название'))
+ assert.equal(snapshot().cabinetNames[currentPage],'Любимое')
+ assert.deepEqual(snapshot().rows,beforeName.rows)
+ assert.equal(snapshot().dailyCount,beforeName.dailyCount)
+ assert.equal(doc.activeElement,by('Переименовать шкаф'))
+ await click(by('Переименовать шкаф'));await inputName('Отменить')
+ await fire(by('Название шкафа'),'keydown',{key:'Escape'})
+ assert.equal(snapshot().cabinetNames[currentPage],'Любимое')
+ assert.ok(!by('Название шкафа'))
+ await click(by('Переименовать шкаф'));await inputName('Не должно сохраниться')
+ await click(by('Шкаф 1'));waitFrame()
+ assert.ok(!by('Название шкафа'))
+ assert.equal(snapshot().cabinetNames[currentPage],'Любимое')
+ assert.ok(!snapshot().cabinetNames[0])
+ await click(by('Переименовать шкаф'));await inputName('Любимое')
+ writeError=Object.assign(Error('denied'),{name:'QuotaExceededError'})
+ await click(by('Сохранить название'))
+ assert.ok(by('Название шкафа'))
+ assert.ok(!snapshot().cabinetNames[0])
+ assert.match(all('warning')[0].textContent,/не применены/)
+ writeError=null
+ await click(by('Сохранить название'))
+ assert.equal(snapshot().cabinetNames[0],'Любимое')
+ await remount()
+ assert.equal(snapshot().cabinetNames[0],'Любимое')
+ await search();await click(all('tabs')[0].children[1])
+ assert.equal(all('mineResult').length,2)
+ assert.ok(by('Фильтр по шкафу'));assert.ok(by('Сортировка альбомов'))
+ const filter=by('Фильтр по шкафу');filter.value='1'
+ await fire(filter,'change')
+ assert.equal(snapshot().page,0)
+ assert.equal(all('mineResult').length,2)
+ assert.ok(!by('Расположения · Kid A'))
+ const sort=by('Сортировка альбомов')
+ for(const value of ['date','artist','title','year','rating','position']){
+   sort.value=value;await fire(sort,'change')
+   assert.equal(snapshot().dailyCount,10)
+   assert.equal(snapshot().page,0)
+ }
+ await click(by('Показать Kid A'));waitFrame()
+ assert.equal(snapshot().page,1)
+ assert.equal(all('detail').length,0)
+ console.log('Cabinet organization: rename, cancel, failure, reload, same names, filter, six sorts and UID navigation OK')
  console.log('React actions and remount OK')
  process.exit(0)
 }
