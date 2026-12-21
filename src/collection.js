@@ -10,6 +10,7 @@ export const formats = Object.keys(sizes)
 export const width=rack.width, span=width-2*rack.sideInset, pitch=rack.pitch, headroom=rack.clearance, smallY=desk.height
 export const empty=()=>[[],[],[]]
 export const key='runout.collection.6'
+export const unplacedBackupKey=key+'.backup.unplaced'
 export const smallRow=r=>r%3===2
 export const pageOf=r=>Math.floor(r/3)
 export const footprint = i => i.face?sizes[i.format][0]+rack.faceGap:sizes[i.format][2]+rack.spineGap
@@ -200,7 +201,7 @@ function decode(data,day){
   if(data.version!==6||!Array.isArray(list)||!Array.isArray(rows)||!rows.length||
     rows.length%3||unlockedShelves!==pageCount(rows)||!Number.isInteger(page)||page<0||
     page>=unlockedShelves||!validDay(limitDate)||!validCount(dailyCount))return reason(day,'invalid')
-  const records=new Map(),uids=new Set(),works=new Set()
+  const records=new Map(),uids=new Set(),works=new Set(),placed=new Set()
   for(const entry of list){
     if(!validRecord(entry)||records.has(entry.id)||'format' in entry||'uid' in entry)return reason(day,'invalid')
     records.set(entry.id,entry)
@@ -218,11 +219,13 @@ function decode(data,day){
         if(index>=deskSize)i.slot=undefined
         slot=i.slot
       }else if('slot' in i||'anchor' in i&&!Number.isFinite(i.anchor))return reason(day,'invalid')
-      uids.add(i.uid);works.add(i.id)
+      uids.add(i.uid);works.add(i.id);placed.add(i.id)
     }
     if(!smallRow(r)&&used(row)>span+.0001)return reason(day,'invalid')
   }
-  return roll({records,rows,page,unlockedShelves,limitDate,dailyCount,limitExhausted:dailyCount>=dailyLimit},day)
+  const unplaced=records.size!==placed.size
+  if(unplaced)for(const id of records.keys())if(!placed.has(id))records.delete(id)
+  return {state:roll({records,rows,page,unlockedShelves,limitDate,dailyCount,limitExhausted:dailyCount>=dailyLimit},day),unplaced}
 }
 
 export function load(store,day=localDay()){
@@ -238,7 +241,27 @@ export function load(store,day=localDay()){
   try{data=JSON.parse(raw)}catch{return reason(day,'json')}
   if(!Array.isArray(data?.rows)||'version' in data&&data.version!==version)return reason(day,'invalid')
   if('schemaVersion' in data&&data.schemaVersion!==version||version<6&&'records' in data)return reason(day,'invalid')
-  if(version===6)return decode(data,day)
+  if(version===6){
+    const decoded=decode(data,day)
+    if(!decoded.state)return decoded
+    const {state,unplaced}=decoded
+    if(unplaced){
+      // Preserve the exact original bytes, never overwrite a previous backup.
+      // If backup cannot be written AND read back, the cleaned view is session-only.
+      try{
+        for(let n=0;;n++){
+          const backup=n?unplacedBackupKey+'.'+n:unplacedBackupKey
+          const existing=store.getItem(backup)
+          if(existing===raw)break
+          if(existing!==null&&existing!==undefined)continue
+          store.setItem(backup,raw)
+          if(store.getItem(backup)!==raw)throw Error('Backup verification failed')
+          break
+        }
+      }catch{state.blocked='backup'}
+    }
+    return state
+  }
   return migrate(data,version,day)
 }
 
@@ -352,6 +375,7 @@ export function change(state,action,day=localDay()){
 
   const id=item?.id??action.id,entry=s.records.get(id)
   const adding=type==='add'||type==='store'
+  if(type==='store'&&!item)return fail('space')
   let records=s.records
   if(adding){
     if(entry)return {...fail('duplicate'),existing:lookup(s,id)}
@@ -365,18 +389,13 @@ export function change(state,action,day=localDay()){
   }else if(!entry)return fail('stale')
   const dailyCount=s.dailyCount+Number(adding)
   const next={...s,records,dailyCount,limitExhausted:dailyCount>=dailyLimit}
-  if(type==='store')return receipt(s,next)
   const found=item&&locate(rows,item.uid)
   if(item&&!adding&&found?.item.id!==id)return fail('stale')
   if(type==='delete'){
-    next.records=new Map(records)
-    next.records.delete(id)
-    next.rows=rows.map((row,index)=>{
-      if(!row.some(i=>i.id===id))return row
-      const kept=row.filter(i=>i.id!==id)
-      return smallRow(index)?seat(kept):kept
-    })
-    return receipt(s,next)
+    // A work may be deleted only through its final physical placement.
+    const {placements}=lookup(s,id)
+    if(placements.length!==1)return fail('stale')
+    return change(s,{type:'remove',item:placements[0].item,expectedLast:true},day)
   }
   if(type==='edit'||type==='edition'){
     const updated={...entry}
@@ -412,7 +431,9 @@ export function change(state,action,day=localDay()){
     const candidate=physical(item)
     if(type==='remove'||type==='detach'){
       plan={rows:without(rows,item.uid),r:found.r}
-      if(type==='remove'&&!plan.rows.some(row=>row.some(i=>i.id===id))){
+      const last=!plan.rows.some(row=>row.some(i=>i.id===id))
+      if(action.expectedLast!==undefined&&action.expectedLast!==last)return fail('stale')
+      if(last){
         next.records=new Map(records)
         next.records.delete(id)
       }
@@ -426,7 +447,7 @@ export function change(state,action,day=localDay()){
     }else return fail('stale')
   }
   if(!plan)return fail('space')
-  const first=adding||type==='copy'&&!rows.some(row=>row.some(i=>i.id===id))
+  const first=adding
   const count=first?progress(plan.rows):0
   const unlocked=first&&count===threshold
   if(pageCount(plan.rows)>pages&&!unlocked)return fail('space')

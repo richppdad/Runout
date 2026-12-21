@@ -67,7 +67,7 @@ test('B1 preview rejects duplicate IDs, stale target, forbidden row, locked cabi
 test('B1 copy never escapes a full target shelf; full desk retains its queue and disallows another copy',()=>{
   const [top,bottom]=sample(1226,'LP')
   const desk=sample(deskSize,'CD')[2]
-  const rows=[[],[],[],top,bottom,desk,...empty()]
+  const rows=[[{id,uid:'original-copy-source',format:'LP',face:false}],[],[],top,bottom,desk,...empty()]
   const records=legacyRecords(rows)
   records.set(id,{id,editionId:null,addedAt:null})
   const s={...opened(),rows,records,page:1}

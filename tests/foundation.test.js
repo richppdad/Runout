@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {albums} from '../src/albums.js'
 import {sample} from './fixtures.js'
 import {change,createCollection,dailyLimit,deskSize,empty,fresh,initial,key,layout,
-  load,localDay,lookup,place,progress,save} from '../src/collection.js'
+  load,localDay,lookup,place,progress,save,unplacedBackupKey} from '../src/collection.js'
 
 const day='2026-12-20',id=albums[0].id
 const lp=(index=0)=>fresh(albums[index],'LP')
@@ -70,7 +70,7 @@ test('placement guards include all rows, locked cabinets, invalid slots and coll
   rejected(s,{type:'move',item,r:7,x:0})
   rejected(s,{type:'move',item:{...item,format:'CD',face:true},r:2})
   rejected(s,{type:'format',item:{...item,format:'CD',face:true},r:5})
-  const a=ok(s,{type:'store',id:albums[1].id})
+  const a=ok(s,{type:'add',item:lp(1),r:6})
   for(const opts of [{page:3},{page:-1},{page:0,r:5},{page:1,r:5,x:13},
     {page:1,r:5,x:deskSize},{page:1,r:5,x:2.5},{page:1,r:5,x:-1},{page:0,format:'DVD'}]){
     rejected(a,{type:'copy',id:albums[1].id,format:'CD',...opts})
@@ -103,9 +103,9 @@ test('format and move are local, cancellation and full shelves preserve the sour
 })
 
 test('edition changes retain date and personal data unless explicit replacement reset',()=>{
-  const s=ok(initial(day),{type:'store',id,rating:4.5,note:'keep'})
-  assert.deepEqual(lookup(s,id).placements,[])
-  assert.equal(progress(s.rows),0)
+  const s=ok(initial(day),{type:'add',item:{...lp(),rating:4.5,note:'keep'}})
+  assert.equal(lookup(s,id).placements.length,1)
+  assert.equal(progress(s.rows),1)
   assert.equal(apply(s,{type:'add',item:lp()}).existing.record,s.records.get(id))
   const select=editionId=>({type:'edition',id,editionId})
   const a=ok(s,{...select('original'),reset:true})
@@ -120,42 +120,46 @@ test('edition changes retain date and personal data unless explicit replacement 
   roundtrip(ok(c,select(null)))
 })
 
-test('remove one, detach last, delete all, undo and re-add without refund',()=>{
+test('remove one, detach last, reject bulk delete, undo and re-add without refund',()=>{
   const s=ok(three(),{type:'edit',id,note:'mine',rating:5})
-  let next=ok(s,{type:'remove',item:s.rows[5][0]})
-  assert.equal(lookup(next,id).placements.length,2)
-  next=ok(next,{type:'detach',item:s.rows[0][0]})
-  next=roundtrip(ok(next,{type:'detach',item:s.rows[8][0]}))
+  rejected(s,{type:'delete',id})
+  const removed=apply(s,{type:'remove',item:s.rows[5][0],expectedLast:false})
+  assert.ifError(removed.error)
+  assert.equal(lookup(removed.state,id).placements.length,2)
+  assert.equal(removed.state.records,s.records)
+  assert.deepEqual(ok(removed.state,{type:'undo',token:removed.undo}).rows,s.rows)
+  const next=ok(removed.state,{type:'detach',item:s.rows[0][0]})
   assert.equal(next.records.get(id).rating,5)
-  assert.equal(progress(next.rows),0)
-  const replacement=ok(next,{type:'copy',id,format:'LP',page:1})
-  assert.equal(replacement.dailyCount,1)
-  assert.notEqual(replacement.rows[3][0].uid,s.rows[0][0].uid)
-  const del=apply(s,{type:'delete',id})
+  const del=apply(next,{type:'detach',item:s.rows[8][0]})
+  assert.ifError(del.error)
   assert.equal(lookup(del.state,id),null)
-  assert.equal(del.state.rows.flat().length,0)
+  assert.equal(progress(del.state.rows),0)
   assert.equal(del.state.dailyCount,1)
   assert.equal(roundtrip(del.state).unlockedShelves,3)
-  assert.deepEqual(ok(del.state,{type:'undo',token:del.undo}),s)
+  const restored=ok(del.state,{type:'undo',token:del.undo})
+  assert.deepEqual(restored.rows,next.rows)
+  assert.deepEqual(restored.records,next.records)
+  assert.equal(lookup(ok(next,{type:'delete',id}),id),null)
   const again=ok(del.state,{type:'add',item:lp()})
   assert.equal(again.dailyCount,2)
   assert.equal(again.records.get(id).note,undefined)
   rejected(again,{type:'undo',token:del.undo})
+  rejected(s,{type:'remove',item:s.rows[5][0],expectedLast:true})
+  rejected(next,{type:'remove',item:s.rows[8][0],expectedLast:false})
 })
-
 test('quota limits only creation and resets once at local midnight or after absence',()=>{
   let s=opened()
-  for(let i=0;i<dailyLimit;i++)s=ok(s,{type:'store',id:albums[i].id})
+  for(let i=0;i<dailyLimit;i++)s=ok(s,{type:'add',item:lp(i)})
   rejected(s,{type:'store',id:albums[dailyLimit].id})
   rejected(s,{type:'add',item:lp(dailyLimit)})
-  s=ok(s,{type:'copy',id,page:0,format:'LP'})
   s=ok(s,{type:'copy',id,page:1,format:'CD'})
   s=ok(s,{type:'edit',id,rating:1})
   s=ok(s,{type:'edition',id,editionId:'original'})
   s=ok(s,{type:'move',item:s.rows[0][0],r:7})
   s=ok(s,{type:'format',item:{...s.rows[7][0],format:'CD',face:true}})
   assert.equal(s.dailyCount,dailyLimit)
-  rejected(ok(s,{type:'delete',id}),{type:'add',item:lp()})
+  const one=ok(s,{type:'remove',item:lookup(s,id).placements[0].item})
+  rejected(ok(one,{type:'delete',id}),{type:'add',item:lp()})
   for(const offset of [1,10]){
     const next=localDay(new Date(2026,11,20+offset,0,0))
     const reset=change(s,{type:'day'},next).state
@@ -167,12 +171,12 @@ test('quota limits only creation and resets once at local midnight or after abse
 
 test('first placement alone unlocks, empty earned cabinet survives undo and reload',()=>{
   let s=initial(day)
-  for(let i=0;i<15;i++){
+  for(let i=0;i<14;i++){
     const current=localDay(new Date(2026,11,19+Math.floor(i/dailyLimit)))
-    s=change(s,i===14?{type:'store',id:albums[i].id}:{type:'add',item:lp(i)},current).state
+    s=change(s,{type:'add',item:lp(i)},current).state
   }
   assert.equal(progress(s.rows),14)
-  const placed=apply(s,{type:'copy',id:albums[14].id,page:0,format:'LP'})
+  const placed=apply(s,{type:'add',item:lp(14)})
   assert.equal(placed.unlocked,true)
   const undo=roundtrip(ok(placed.state,{type:'undo',token:placed.undo}))
   assert.equal(undo.unlockedShelves,2)
@@ -321,15 +325,32 @@ test('shared edits invalidate stale undo but never rebuild physical rows or geom
   assert.equal(c.apply({type:'undo',token:m.undo},day).error,'stale')
 })
 
-test('unplaced records round-trip and unknown legacy envelopes block migration',()=>{
+test('unplaced records are excluded only after an exact backup; unknown legacy envelopes block migration',()=>{
+  const s=ok(initial(day),{type:'add',item:lp(1)})
   const disk=memory()
-  const s=ok(initial(day),{type:'store',id,note:'saved',rating:3,editionId:'original'})
   save(disk,s)
+  const data=JSON.parse(disk.data[key])
+  data.records.push({id,note:'saved',rating:3,editionId:'original',addedAt:123})
+  const raw=JSON.stringify(data)
+  disk.data[key]=raw
+  disk.data[unplacedBackupKey]='older backup'
+  const restored=load(disk,day)
+  assert.deepEqual(restored,s)
+  assert.equal(disk.data[key],raw)
+  assert.equal(disk.data[unplacedBackupKey],'older backup')
+  assert.equal(disk.data[unplacedBackupKey+'.1'],raw)
   assert.deepEqual(load(disk,day),s)
-  const placed=ok(load(disk,day),{type:'copy',id,page:0,format:'LP'})
-  assert.equal(placed.dailyCount,1)
-  assert.deepEqual(placed.records,s.records)
+  assert.equal(Object.keys(disk.data).length,3)
+  save(disk,restored)
+  assert.deepEqual(load(disk,day),s)
+  const placed=ok(restored,{type:'add',item:lp()})
+  assert.equal(placed.dailyCount,2)
+  assert.equal(placed.records.get(id).note,undefined)
   rejected(placed,{type:'delete',item:{...placed.rows[0][0],uid:'stale'}})
+  rejected(restored,{type:'store',id})
+  rejected(restored,{type:'copy',id,page:0,format:'LP'})
+  const stored=ok(restored,{type:'store',item:lp()})
+  assert.equal(lookup(stored,id).placements.length,1)
   for(const extra of [{schemaVersion:99},{records:[]}]){
     const store=memory({'runout.collection.5':JSON.stringify({rows:empty(),page:0,...extra})})
     const snapshot=load(store,day)
@@ -339,6 +360,23 @@ test('unplaced records round-trip and unknown legacy envelopes block migration',
   }
 })
 
+test('backup refusal or unverifiable write preserves the only original and permits only session changes',()=>{
+  const raw=JSON.stringify({version:6,records:[{id,editionId:'old',addedAt:123,note:'keep'}],
+    rows:empty(),page:0,unlockedShelves:1,dailyCount:10,limitDate:day})
+  for(const fail of ['throw','ignore','read']){
+    const disk=memory({[key]:raw}),set=disk.setItem,get=disk.getItem
+    disk.setItem=(k,v)=>{if(k!==key){if(fail==='throw')throw Error('denied');if(fail==='ignore')return}set(k,v)}
+    if(fail==='read')disk.getItem=k=>{if(k!==key)throw Error('read denied');return get(k)}
+    const restored=load(disk,day)
+    assert.equal(restored.blocked,'backup')
+    assert.equal(restored.records.size,0)
+    assert.equal(restored.dailyCount,10)
+    const c=createCollection(restored,disk)
+    assert.ok(c.persist())
+    assert.equal(c.apply({type:'add',item:lp()},day).error,'limit')
+    assert.equal(disk.data[key],raw)
+  }
+})
 test('counts above a lowered limit survive primary and legacy saves until the next day',()=>{
   assert.equal(dailyLimit,10)
   for(const version of [2,3,4,5,6]){
@@ -365,4 +403,66 @@ test('counts above a lowered limit survive primary and legacy saves until the ne
     assert.equal(reset.limitExhausted,false)
     assert.equal(reset.rows[0][0].uid,item.uid)
   }
+})
+
+test('B2 queued last instance is removed atomically and undo restores identical locations',()=>{
+  const desk=sample(deskSize+1,'CD')
+  const rows=[...desk,...empty()]
+  const records=new Map(rows.flat().map(i=>[i.id,{id:i.id,editionId:'edition',addedAt:123,rating:4.5,note:'shared'}]))
+  const s={...initial(day),rows,records,unlockedShelves:rows.length/3,dailyCount:10,limitExhausted:true}
+  const queued=rows[2][deskSize]
+  assert.equal(queued.slot,undefined)
+  const removed=apply(s,{type:'remove',item:queued,expectedLast:true})
+  assert.ifError(removed.error)
+  assert.equal(removed.state.records.has(queued.id),false)
+  assert.equal(removed.state.dailyCount,10)
+  assert.equal(removed.state.unlockedShelves,s.unlockedShelves)
+  const restored=ok(removed.state,{type:'undo',token:removed.undo})
+  assert.deepEqual(restored.rows,s.rows)
+  assert.deepEqual(restored.records,s.records)
+  assert.equal(restored.dailyCount,10)
+  rejected(restored,{type:'undo',token:removed.undo})
+})
+
+test('B2 failed last deletion and failed undo retain the previous persisted snapshot',()=>{
+  const s=ok(opened(),{type:'add',item:{...lp(),rating:4.5,note:'keep this'}})
+  const item=s.rows[0][0],store=memory()
+  save(store,s)
+  let fail=false,published=0,warnings=[]
+  const db=createCollection(s,{getItem:store.getItem,setItem:(k,v)=>{
+    if(fail)throw Error('denied')
+    store.setItem(k,v)
+  }},w=>warnings.push(w))
+  db.subscribe(()=>published++)
+  const before=store.data[key]
+  fail=true
+  assert.equal(db.apply({type:'remove',item,expectedLast:true},day).error,'write')
+  assert.equal(store.data[key],before);assert.equal(db.get(),s);assert.equal(published,0)
+  fail=false
+  const removed=db.apply({type:'remove',item,expectedLast:true},day)
+  assert.ifError(removed.error)
+  const after=store.data[key]
+  fail=true
+  assert.equal(db.apply({type:'undo',token:removed.undo},day).error,'write')
+  assert.equal(store.data[key],after);assert.equal(db.get(),removed.state);assert.equal(published,1)
+  fail=false
+  assert.ifError(db.apply({type:'undo',token:removed.undo},day).error)
+  assert.deepEqual(db.get().rows,s.rows);assert.deepEqual(db.get().records,s.records)
+  assert.equal(db.get().dailyCount,s.dailyCount);assert.equal(published,2)
+  assert.ok(warnings.includes('write'))
+})
+
+test('B2 1000 locations count as one unique album; deletion never closes cabinets',()=>{
+  const s=opened(1000),record={id,editionId:null,addedAt:null}
+  s.records.set(id,record)
+  for(let p=0;p<1000;p++)s.rows[p*3]=[{...lp(),uid:'b2-'+p}]
+  assert.equal(progress(s.rows),1)
+  const target=s.rows[1500][0]
+  const result=apply(s,{type:'remove',item:target,expectedLast:false})
+  assert.ifError(result.error)
+  assert.equal(result.state.unlockedShelves,1000)
+  assert.equal(lookup(result.state,id).placements.length,999)
+  assert.equal(result.state.records.get(id),record)
+  const restored=ok(result.state,{type:'undo',token:result.undo})
+  assert.deepEqual(restored.rows,s.rows)
 })

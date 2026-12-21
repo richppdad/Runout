@@ -36,6 +36,7 @@ const warnings={
   unavailable:'Нет доступа к хранилищу.',
   json:'Не удалось прочитать запись коллекции. Оригинал сохранён.',
   invalid:'Часть данных повреждена. Показаны доступные записи, оригинал сохранён.',
+  backup:'Не удалось создать резервную копию прежней библиотеки. Исходные данные сохранены.',
   quota:'В хранилище нет свободного места. Действия, которые не удалось сохранить, не применены.',
   write:'Не удалось записать изменения. Действия, которые не удалось сохранить, не применены.'
 }
@@ -133,16 +134,16 @@ const Peek=React.forwardRef(function Peek(_,ref){
     el('div',{className:'tip-caption'},el('strong',null,album.title),el('span',null,album.artist)))
 })
 
-function Remove({confirm}){
+function Remove({last,confirm}){
   const [deadline,arm]=useState(0)
   useEffect(()=>{
     if(!deadline)return
     const timer=setTimeout(()=>arm(0),Math.max(0,deadline-Date.now()))
     return ()=>clearTimeout(timer)
   },[deadline])
-  const text=deadline?'Точно удалить?':'Удалить из коллекции'
+  const text=deadline?'Удалить альбом полностью?':last?'Удалить из коллекции':'Удалить экземпляр'
   return el('button',{className:'secondary remove','aria-label':text,title:text,
-    onClick:()=>Date.now()<deadline?confirm():arm(Date.now()+3000)},deadline?text:icon('trash',18))
+    onClick:()=>!last||Date.now()<deadline?confirm():arm(Date.now()+3000)},deadline?text:icon('trash',18))
 }
 
 // A dense run of 3 mm spines is one focusable control. Pick the nearest
@@ -201,20 +202,27 @@ export function Room({storage}){
   const [q,setQ]=useState(''),[format,setFormat]=useState('')
   const [active,setActive]=useState(null),[drag,setDrag]=useState(null)
   const [draft,setDraft]=useState(null)
+  const [mineOpen,setMineOpen]=useState(null),[drawerTarget,setDrawerTarget]=useState(null)
+  const drawerFocus=useRef(null)
   const fan=useRef(),peek=useRef(),[note,setNote]=useState(null)
   const [slice,setSlice]=useState(40)
   const canvas=useRef(),stage=useRef(),viewport=useRef(),view=useRef(),input=useRef(),closeButton=useRef()
   const revealFrame=useRef(),revealTimer=useRef()
   const pending=useRef(),timer=useRef(),arrive=useRef(),restore=useRef(),last=useRef(),scroll=useRef(null)
-  const {owned,placed}=React.useMemo(()=>{
-    const here=new Map(),placed=new Set()
+  const locations=React.useMemo(()=>{
+    const index=new Map()
     rows.forEach((row,r)=>row.forEach(item=>{
-      placed.add(item.id)
-      if(pageOf(r)===page)here.set(item.id,{item,r})
+      if(!index.has(item.id))index.set(item.id,[])
+      index.get(item.id).push({item,r})
     }))
-    return {owned:here,placed}
+    return index
+  },[rows])
+  const owned=React.useMemo(()=>{
+    const here=new Map()
+    for(let r=page*3;r<page*3+3;r++)for(const item of rows[r])here.set(item.id,{item,r})
+    return here
   },[rows,page])
-  const count=placed.size
+  const count=locations.size
   const visible=drag?.plan?.rows||rows
   const pages=pageCount(rows)
   const valid=drag?.plan
@@ -252,7 +260,7 @@ export function Room({storage}){
   }
   function search(mode='catalog',open=false){
     expand(open||mode!=='catalog')
-    announce(null);setNote(null);setPanel(mode);setQ('');setSlice(40)
+    announce(null);setNote(null);setPanel(mode);setQ('');setSlice(40);setMineOpen(null);setDrawerTarget(null)
   }
   function goRelative(direction){
     const track=transition.current,snapshot=collection.get()
@@ -294,13 +302,15 @@ export function Room({storage}){
     scroll.current=null
     setDrag(null);setActive(null);setDraft(null);setPanel(null);announce(null)
     pending.current=null
-    const message={remove:'Убрано из коллекции',turn:'Разворот сохранён',format:'Формат изменён'}
+    const message={remove:collection.get().records.has(albumId)?'Экземпляр удалён':'Альбом удалён из коллекции',turn:'Разворот сохранён',format:'Формат изменён'}
     if(result.unlocked)clickSound()
     const status=result.unlocked?'Открыт новый шкаф · '+label(r)+' · '+catalog.get(albumId).title:
       result.remaining===2?'Ещё 2 альбома — и откроется новый шкаф':
       result.remaining===1?'Ещё 1 альбом — и откроется новый шкаф':null
     notify(status||message[action.type]||label(r)+' · '+catalog.get(albumId).title,()=>{
-      if(collection.apply({type:'undo',token:undo}).error==='write')return
+      const result=collection.apply({type:'undo',token:undo})
+      if(result.error==='write')return
+      if(result.error){notify(errors[result.error]);return}
       setNote(null)
     })
   }
@@ -319,7 +329,7 @@ export function Room({storage}){
   }
   function dismiss(){
     pending.current=null
-    announce(null);setActive(null);setDraft(null);setPanel(null);setDrag(null)
+    announce(null);setActive(null);setDraft(null);setPanel(null);setDrag(null);setDrawerTarget(null)
     view.current?.show(null)
     if(active)restore.current?.focus?.({preventScroll:true})
   }
@@ -505,6 +515,12 @@ export function Room({storage}){
     if(active)closeButton.current?.focus({preventScroll:true})
   },[!!active])
   useLayoutEffect(()=>{if(panel)input.current?.focus()},[panel])
+  useLayoutEffect(()=>{
+    if(panel==='drawer'&&drawerTarget){
+      drawerFocus.current?.focus({preventScroll:true})
+      drawerFocus.current?.scrollIntoView?.({block:'nearest'})
+    }
+  },[panel,drawerTarget])
   useEffect(()=>{collection.persist()},[collection])
   useEffect(()=>{
     let midnight
@@ -669,30 +685,71 @@ export function Room({storage}){
   const shelfControls=React.useMemo(()=>[shelf(0),shelf(1),shelf(2)],
     [active?null:visible,page,drag,panel,fallback,active?.uid])
   const hits=!panel?[]:panel==='drawer'?overflow.map(item=>({item,r:page*3+2,a:catalog.get(item.id)})):
-    (panel==='mine'?[...placed,...[...state.records.keys()].filter(id=>!placed.has(id))].map(id=>catalog.get(id)):albums).map(a=>({a,...owned.get(a.id)}))
+    (panel==='mine'?[...locations.keys()].map(id=>catalog.get(id)):albums).map(a=>({a,...owned.get(a.id)}))
   const results=panel?hits.filter(v=>matches(v.a,q)):[]
   function searchDraft(a){
     return {type:state.records.has(a.id)?'copy':'add',page}
   }
   function inspectResult({a,item}){
+    if(panel==='mine'){selectMine(a.id);return}
     if(item)inspect(item)
     else inspect(fresh(a,format||a.format),undefined,searchDraft(a))
   }
+  function selectLocation(uid){
+    const found=locate(collection.get().rows,uid)
+    if(!found){notify(errors.stale);return}
+    const target=pageOf(found.r)
+    if(target===collection.get().page)transition.current?.settle()
+    else if(!go(target,true))return
+    setPanel(null)
+    reveal(found.item,found.r)
+  }
+  function selectMine(id){
+    const entries=locations.get(id)||[]
+    if(entries.length===1)selectLocation(entries[0].item.uid)
+    else if(entries.length>1)setMineOpen(current=>current===id?null:id)
+  }
+  function locationLabel({item,r},queued=false){
+    return 'Шкаф '+(pageOf(r)+1)+' · '+fmt(item.format)+(queued?' · Ящик':'')
+  }
+  function mineResult(a){
+    const entries=locations.get(a.id),multiple=entries.length>1,open=multiple&&mineOpen===a.id
+    const select=()=>selectMine(a.id)
+    const info=entry=>locationLabel(entry,smallRow(entry.r)&&entry.item.slot===undefined)
+    return el('div',{key:a.id,className:'mineResult'},
+      el('div',{className:'result'},
+        el('button',{className:'preview',onClick:select,'aria-label':'Найти '+a.title},el('img',{src:cover(a),alt:'',loading:'lazy'})),
+        el('button',{className:'text',onClick:select,'aria-expanded':multiple?open:undefined},
+          el('strong',null,a.title),el('small',null,a.artist+' · '+a.year+' · '+(multiple?entries.length+' экз.':info(entries[0])))),
+        el('button',{className:'round',onClick:select,'aria-expanded':multiple?open:undefined,
+          'aria-label':multiple?'Расположения · '+a.title:'Показать '+a.title},icon(multiple?'down':'right',18))),
+      open&&el('div',{className:'mineLocations'},...entries.map(entry=>el('button',{
+        key:entry.item.uid,className:'mineLocation',onClick:()=>selectLocation(entry.item.uid),
+        'aria-label':info(entry)},el('span',null,info(entry)),icon('right',16)))))
+  }
   function result({a,item,r}){
+    if(panel==='mine')return mineResult(a)
     const id=item||fresh(a,format||a.format)
     const intent=item?{type:'move'}:searchDraft(a)
-    return el('div',{className:'result',key:item?.uid||a.id},
+    return el('div',{className:'result'+(panel==='drawer'&&drawerTarget===item?.uid?' drawerTarget':''),key:item?.uid||a.id},
       el('button',{className:'preview',onPointerDown:e=>grab(e,id,true,intent),onClick:e=>{if(!e.detail)inspect(id,undefined,item?null:intent)},'aria-label':'Открыть '+a.title},
         el('img',{src:cover(a),draggable:false,alt:'',loading:'lazy'})),
-      el('button',{className:'text',onClick:()=>inspect(id,undefined,item?null:intent)},el('strong',null,a.title),el('small',null,a.artist+' · '+a.year+' · '+fmt(id.format)+(item?' · '+label(r):intent.type==='copy'?' · В библиотеке':''))),
+      el('button',{className:'text',ref:panel==='drawer'&&drawerTarget===item?.uid?drawerFocus:undefined,onClick:()=>inspect(id,undefined,item?null:intent)},el('strong',null,a.title),el('small',null,a.artist+' · '+a.year+' · '+fmt(id.format)+(item?' · '+label(r):intent.type==='copy'?' · В библиотеке':''))),
       el('button',{className:'round',onClick:()=>{if(panel==='drawer')inspect(item);else if(item){setPanel(null);go(pageOf(r),true);reveal(item,r)}else placeDraft(id,intent)},
         'aria-label':item?'Уже в коллекции · показать '+a.title:'Добавить '+a.title,title:item?'Показать в коллекции':intent.type==='copy'?'Разместить в этом шкафу':'Добавить '+destination(id)},icon(item?'right':'plus',18)))
   }
   function reveal(item,r){
     cancelReveal()
     revealFrame.current=requestAnimationFrame(()=>{
-      const v=viewport.current, cell=layout(rows[r]).find(s=>s.item.uid===item.uid)
-      if(!cell){search('drawer');setQ(catalog.get(item.id).title);return}
+      const snapshot=collection.get(),found=locate(snapshot.rows,item.uid)
+      if(!found||pageOf(found.r)!==snapshot.page)return
+      r=found.r
+      const v=viewport.current, cell=layout(snapshot.rows[r]).find(s=>s.item.uid===item.uid)
+      if(!cell){
+        search('drawer');setQ(catalog.get(item.id).title);setDrawerTarget(item.uid)
+        revealTimer.current=setTimeout(()=>setDrawerTarget(null),1600)
+        return
+      }
       v.scrollLeft=stage.current.clientWidth*(.5+cell.x/W)-v.clientWidth/2
       view.current?.highlight(item.uid)
       revealTimer.current=setTimeout(()=>{if(view.current?.hot===item.uid)view.current.highlight(null)},1600)
@@ -703,15 +760,15 @@ export function Room({storage}){
     const full=expanded||!!q
     return el('div',{className:'curtain',onPointerDown:e=>{if(e.target===e.currentTarget)dismiss()}},
       el('aside',{className:'catalog'+(full?' open':''),role:'dialog','aria-label':'Поиск по альбомам'},
-        el('div',{className:'search glass'},el('span',{className:'brand'},panel==='drawer'?'Ящик':'Runout'),icon('search',19),el('input',{ref:input,placeholder:'Альбом или исполнитель',value:q,onKeyDown:e=>{if(e.key==='ArrowDown'||e.key==='Enter'){e.preventDefault();expand(true);if(full&&results.length&&e.key==='Enter'){inspectResult(results[0])}}},onChange:e=>{setQ(e.target.value);setSlice(40)},'aria-label':'Поиск',autoComplete:'off'}),
+        el('div',{className:'search glass'},el('span',{className:'brand'},panel==='drawer'?'Ящик':'Runout'),icon('search',19),el('input',{ref:input,placeholder:'Альбом или исполнитель',value:q,onKeyDown:e=>{if(e.key==='ArrowDown'||e.key==='Enter'){e.preventDefault();expand(true);if(full&&results.length&&e.key==='Enter'){inspectResult(results[0])}}},onChange:e=>{setQ(e.target.value);setSlice(40);setMineOpen(null)},'aria-label':'Поиск',autoComplete:'off'}),
           el('button',{className:'end',type:'button',onClick:()=>full?dismiss():expand(true),'aria-label':full?'Закрыть поиск':'Показать каталог'},icon(full?'close':'down',17)),
           el(SearchQuota,{left})),
         full&&el('div',{className:'matches glass'},
         panel!=='drawer'&&el('div',{className:'bar'},
-          el('div',{className:'tabs',style:{'--part':panel==='mine'?1:0}},...['catalog','mine'].map((tab,i)=>el('button',{key:tab,className:panel===tab?'selected':'',onClick:()=>search(tab,true)},i?'Мои · '+state.records.size:'Каталог'))),
+          el('div',{className:'tabs',style:{'--part':panel==='mine'?1:0}},...['catalog','mine'].map((tab,i)=>el('button',{key:tab,className:panel===tab?'selected':'',onClick:()=>search(tab,true)},i?'Мои · '+count:'Каталог'))),
           panel==='catalog'&&el('label',{className:'formatLabel'},el('span',null,'Формат'),el('select',{className:'filters','aria-label':'Формат при добавлении',value:format,onChange:e=>setFormat(e.target.value)},...['',...formats].map(f=>el('option',{key:f,value:f},fmt(f)||'Авто'))))),
         el('div',{className:'results'},...results.slice(0,slice).map(result),
-          !results.length&&el('p',null,panel==='mine'&&!state.records.size?'Коллекция пока пуста':'Ничего не найдено'),
+          !results.length&&el('p',null,panel==='mine'&&!count?'Коллекция пока пуста':'Ничего не найдено'),
           results.length>slice&&el('button',{className:'secondary',onClick:()=>setSlice(slice+40)},'Показать ещё')),
         panel==='mine'&&el(CabinetExpansion,{count,threshold,pages,page,open:expandCabinet,icon}))))
   }
@@ -736,7 +793,8 @@ export function Room({storage}){
           el('button',{className:'primary',onClick:dismiss},'Вернуть на место'),
         el('div',{className:'actions'},
           el('button',{className:'secondary',onClick:()=>choose(active)},icon('move',17),current?'Переместить':'Выбрать место'),
-          current&&el(Remove,{key:active.uid,confirm:()=>commit({type:'remove',item:active})}))))
+          current&&el(Remove,{key:active.uid+':'+locations.get(active.id).length,last:locations.get(active.id).length===1,
+            confirm:()=>commit({type:'remove',item:active,expectedLast:locations.get(active.id).length===1})}))))
   }
   return el('div',{className:'room'+(fallback?' fallback':'')+(moving?' moving':'')+(active?' inspecting':'')+(panel?' searching':'')},
     el('svg',{className:'optics',width:0,height:0,'aria-hidden':true},

@@ -324,3 +324,9 @@ header .tools{position:absolute;left:50%;transform:translateX(-50%)}
  .cabinetControls.glass{bottom:max(3px,env(safe-area-inset-bottom));padding:1px 4px}
  .cabinetControls button{height:29px}.cabinetArrow{width:30px}
 }
+
+/* Library search: one cover per work, locations only on demand. */
+.mineResult .preview{cursor:pointer}
+.mineLocations{padding:0 7px 6px 64px;text-align:left}
+.mineLocation{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:32px;padding:4px 8px;border-radius:9px;color:var(--muted);font-size:13px;text-align:left}
+.mineLocation:hover,.mineLocation:focus-visible,.result.drawerTarget{background:#fff0d610;color:#fff9ec}

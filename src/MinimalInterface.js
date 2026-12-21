@@ -13,7 +13,7 @@ export function SearchTrigger({open,icon,empty=false}){
 }
 export function SearchQuota({left}){
   return el('div',{className:'searchQuota'+(left<=3?' low':''),role:'status',
-    title:'Осталось добавлений до полуночи'},left?'Сегодня ещё '+left:'Лимит на сегодня исчерпан')
+    title:'Осталось новых альбомов до полуночи'},left?'Новые альбомы сегодня: '+left:'Лимит новых альбомов исчерпан')
 }
 
 export function CabinetExpansion({count,threshold,page,pages,open,icon}){
