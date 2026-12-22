@@ -1,6 +1,6 @@
 // Headless integration check of React events in the saved HTML. WebGL and DOM are mocked.
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm')
-const html=fs.readFileSync(process.argv[2]||'Runout-Beta-1.6.3.4.html','utf8')
+const html=fs.readFileSync(process.argv[2]||'Runout-Beta-1.6.3.5.html','utf8')
 class Element{
  constructor(tag,doc,ns='http://www.w3.org/1999/xhtml'){
    this.nodeType=1;this.nodeName=this.tagName=tag.toUpperCase();this.ownerDocument=doc;this.namespaceURI=ns;this.children=[];this.events={};this.style={getPropertyValue(k){return this[k]},removeProperty(k){delete this[k]},setProperty(k,v){this[k]=v}};this.attributes={};this.dataset={}
@@ -47,8 +47,10 @@ doc.body=doc.createElement('body');doc.documentElement=doc.createElement('html')
 let root=doc.body.appendChild(doc.createElement('div'));doc.getElementById=()=>root
 const ctx={AbortController,fetch:()=>new Promise(()=>{}),document:doc,navigator:{userAgent:'Node'},innerWidth:1440,innerHeight:900,HTMLIFrameElement:class{},Element,HTMLElement:Element,console,performance,setInterval,clearInterval,setTimeout,clearTimeout,queueMicrotask,addEventListener(){},removeEventListener(){}}
 let dateOffset=0
+const startDay=new Date(2026,0,20,12).getTime()
 class Clock extends Date{
- constructor(...args){super(...(args.length?args:[Date.now()+dateOffset]))}
+ constructor(...args){super(...(args.length?args:[startDay+dateOffset]))}
+ static now(){return startDay+dateOffset}
 }
 ctx.Date=Clock
 const events={},store={},queued=[]
@@ -164,7 +166,21 @@ async function test(){
  await click(all('runout-filter-option')[0])
  assert.equal(format.attributes.title,'Авто')
  assert.equal(all('result').length,20)
- await click(by('Добавить Illmatic'))
+ const openCard=async button=>{
+   const before=store['runout.collection.6'],n=writes
+   await click(button)
+   assert.equal(all('detail').length,1)
+   assert.equal(all('matches glass').length,0)
+   assert.equal(store['runout.collection.6'],before)
+   assert.equal(writes,n)
+ }
+ const confirmPlacement=async button=>{
+   await openCard(button)
+   await click(all('primary')[0])
+ }
+ const closeCard=async()=>click(by('Закрыть'))
+ const selectedFormat=()=>all('versions')[0].children.find(b=>b.attributes['aria-pressed']==='true').textContent
+ await confirmPlacement(by('Добавить Illmatic'))
  assert.equal(snapshot().rows[0][0].id,'24a2')
  assert.equal(snapshot().rows[0][0].face,false)
  assert.ok(by('Открыть поиск'));assert.equal(by('Добавить первый альбом'),undefined)
@@ -175,10 +191,12 @@ async function test(){
  assert.equal(all('tip').length,0)
  await click(by('Открыть поиск'));await click(by('Показать каталог'))
  assert.equal(by('Добавить Illmatic'),undefined)
- await click(by('Уже в коллекции · показать Illmatic'))
+ await openCard(by('Уже в коллекции · показать Illmatic'))
+ assert.equal(all('primary')[0].textContent,'Вернуть на место')
+ await closeCard()
  assert.equal(snapshot().rows.flat().length,1)
  for(let name of ['Kid A','My Beautiful Dark Twisted Fantasy','The Low End Theory']){
-   await click(by('Открыть поиск'));await click(by('Показать каталог'));await click(by('Добавить '+name))
+   await click(by('Открыть поиск'));await click(by('Показать каталог'));await confirmPlacement(by('Добавить '+name))
  }
  waitFrame()
  assert.equal(all('hit').length,4)
@@ -243,7 +261,21 @@ async function test(){
  await click(by('Добавить шкаф'));events.keydown?.({key:'Escape',preventDefault(){}});await settle();assert.equal(snapshot().page,0)
  assert.equal(snapshot().unlockedShelves,1);assert.equal(all('hit').length,4)
  await click(by('Открыть поиск'));await click(by('Показать каталог'))
- await move(all('preview')[4],650,700)
+ async function blockedDrag(node){
+   const before=store['runout.collection.6']
+   await fire(node,'pointerdown',data)
+   const target={...data,clientX:650,clientY:700}
+   events.pointermove(target);await settle()
+   assert.equal(all('insert').length,0)
+   events.pointerup(target);await settle()
+   assert.equal(all('matches glass').length,1)
+   assert.equal(store['runout.collection.6'],before)
+ }
+ const manual=()=>click(all('actions')[0].children[0])
+ await blockedDrag(all('preview')[4])
+ await openCard(all('preview')[4])
+ await manual()
+ await move(by('Перетащить носитель'),650,700)
  assert.equal(snapshot().rows[1][1].id,'f9ac')
  await click(by('Открыть поиск'));await click(by('Показать каталог'))
  await click(all('text')[6])
@@ -259,19 +291,26 @@ async function test(){
  assert.equal(snapshot().dailyCount,6)
  const catalog=async()=>{await click(by('Открыть поиск'));await click(by('Показать каталог'))}
  await catalog()
- await fire(all('preview')[8],'pointerdown',data)
+ await openCard(all('preview')[8])
+ await manual()
+ await fire(by('Перетащить носитель'),'pointerdown',data)
  events.pointermove({...data,clientX:450,clientY:680});await settle()
  events.pointercancel(data);await settle()
  assert.equal(snapshot().dailyCount,6)
  for(let n=8;n<dailyLimit+2;n++){
    await catalog()
-   await click(all('result')[n].children[2])
+   await confirmPlacement(all('result')[n].children[2])
    assert.equal(snapshot().dailyCount,n-1)
  }
  await catalog()
- await click(all('result')[dailyLimit+2].children[2])
+ await confirmPlacement(all('result')[dailyLimit+2].children[2])
  assert.equal(snapshot().rows.flat().length,dailyLimit)
- await move(all('preview')[dailyLimit+2],650,700)
+ await closeCard()
+ await catalog()
+ await blockedDrag(all('preview')[dailyLimit+2])
+ await openCard(all('preview')[dailyLimit+2])
+ await manual()
+ await move(by('Перетащить носитель'),650,700)
  assert.equal(snapshot().rows.flat().length,dailyLimit)
  await catalog()
  await click(all('text')[dailyLimit+2])
@@ -295,7 +334,7 @@ async function test(){
  events.focus();await settle()
  assert.equal(snapshot().dailyCount,0)
  await catalog()
- await click(all('result')[dailyLimit+2].children[2])
+ await confirmPlacement(all('result')[dailyLimit+2].children[2])
  assert.equal(snapshot().dailyCount,1)
  assert.equal(snapshot().rows.flat().length,dailyLimit+1)
  assert.equal(snapshot().rows[0][0].rating,1.5)
@@ -313,7 +352,7 @@ async function test(){
  assert.equal(all('hit').length,dailyLimit+1)
  await catalog()
  assert.equal(all('searchQuota low')[0].textContent,'Лимит новых альбомов исчерпан')
- await click(all('result')[dailyLimit+3].children[2])
+ await confirmPlacement(all('result')[dailyLimit+3].children[2])
  assert.equal(snapshot().dailyCount,17)
  events.keydown?.({key:'Escape',preventDefault(){}});await settle()
  // Failed writes roll back the action. Do not claim it remains until reload.
@@ -363,9 +402,16 @@ async function test(){
  await search()
  assert.ok(by('Добавить Kid A'))
  assert.ok(all('result')[5].children[1].children[1].textContent.includes('В библиотеке'))
- await click(by('Добавить Illmatic')) // new album blocked
+ await confirmPlacement(by('Добавить Illmatic')) // new album blocked
  assert.equal(snapshot().records.length,2)
- await click(all('text')[5]) // B inspector
+ await closeCard()
+ await search()
+ const noCopy=snapshot()
+ await openCard(by('Добавить Kid A'))
+ await closeCard()
+ assert.deepEqual(snapshot(),noCopy)
+ await search()
+ await openCard(by('Добавить Kid A'))
  assert.equal(Number(all('stars')[0].attributes['aria-valuenow']),4.5)
  await click(all('versions')[0].children[1])
  const stableCopy=store['runout.collection.6']
@@ -425,13 +471,28 @@ async function test(){
  assert.equal(all('mineResult').length,2)
  await click(by('Расположения · Kid A'))
  assert.equal(all('mineLocation').length,3)
+ const beforeSwitch=snapshot()
+ writeError=Object.assign(Error('denied'),{name:'QuotaExceededError'})
+ await click(by('Шкаф 2 · Кассета · Стол'))
+ assert.deepEqual(snapshot(),beforeSwitch)
+ assert.equal(all('detail').length,0)
+ assert.equal(all('mineLocation').length,3)
+ writeError=null
  await click(by('Шкаф 2 · Кассета · Стол'));waitFrame()
  assert.equal(snapshot().page,1)
- assert.equal(all('detail').length,0)
+ assert.equal(all('detail')[0].attributes['aria-label'],kid.title)
+ assert.equal(selectedFormat(),'Кассета')
+ assert.equal(all('stars')[0].attributes['aria-valuenow'],'5')
+ assert.equal(all('noteToggle')[0].children[0].textContent,'shared note')
+ assert.ok(by('Удалить экземпляр'))
+ await closeCard()
+ assert.deepEqual(snapshot().rows,beforeSwitch.rows)
  await search();await click(all('tabs')[0].children[1])
  await click(by('Показать '+unplaced.title));waitFrame()
  assert.equal(snapshot().page,2)
- assert.equal(all('detail').length,0)
+ assert.equal(all('detail')[0].attributes['aria-label'],unplaced.title)
+ assert.equal(selectedFormat(),'Винил')
+ await closeCard()
  assert.equal(snapshot().records.length,2)
  assert.equal(snapshot().rows.flat().length,4)
  assert.equal(snapshot().dailyCount,10)
@@ -439,12 +500,14 @@ async function test(){
  await remount()
  assert.deepEqual(snapshot(),savedB1)
 
- // Thumbnail drag creates a new UID, but physically moving an existing
- // object through the same UI must preserve its UID and remove its source.
+ // Copy requires confirmation. A subsequent physical move preserves the UID.
  await navigate(1)
  await search()
  const repeated=by('Добавить '+unplaced.title)
- await move(all('preview')[4],650,700)
+ await blockedDrag(all('preview')[4])
+ await openCard(all('preview')[4])
+ await manual()
+ await move(by('Перетащить носитель'),650,700)
  const flower=snapshot().rows[1].find(i=>i.id===unplaced.id)
  assert.ok(flower)
  assert.notEqual(flower.uid,savedB1.rows[6].find(i=>i.id===unplaced.id).uid)
@@ -458,7 +521,7 @@ async function test(){
  assert.equal(snapshot().rows[3][0].uid,flower.uid)
  assert.equal(snapshot().rows.flat().filter(i=>i.id===unplaced.id).length,2)
  assert.equal(snapshot().dailyCount,10)
- console.log('B1: contextual search, zero quota, copy, shared metadata, independent format, failed write, undo, cancel, navigation, thumbnail drag, repeat and cross-cabinet move OK')
+ console.log('B1: contextual search, zero quota, copy, shared metadata, independent format, failed write, undo, cancel, navigation, blocked draft drag, repeat and cross-cabinet move OK')
 
  // Cabinet organization: editorial controls are independent of physical data.
  const beforeName=snapshot(),currentPage=beforeName.page
@@ -599,8 +662,146 @@ async function test(){
  }
  await click(by('Показать Kid A'));waitFrame()
  assert.equal(snapshot().page,1)
+ assert.equal(all('detail')[0].attributes['aria-label'],kid.title)
+ assert.equal(selectedFormat(),snapshot().rows[5][0].format)
+ await closeCard()
  assert.equal(all('detail').length,0)
  console.log('Cabinet organization: rename, cancel, failure, reload, same names, filter, six sorts and UID navigation OK')
+ // Start from an empty collection on the same day. Only the inspector or
+ // a successful manual placement may change persisted data.
+ delete store['runout.collection.6']
+ await remount()
+ const emptyState=snapshot()
+ const solange=albums.find(a=>a.artist==='Solange')
+ const startAlbum=async a=>{
+   await search()
+   await openCard(by('Добавить '+a.title))
+   assert.equal(all('detail')[0].attributes['aria-label'],a.title)
+ }
+ const setInput=async (input,value)=>{
+   Object.getOwnPropertyDescriptor(Element.prototype,'value').set.call(input,value)
+   await fire(input,'input')
+ }
+ const setPersonal=async()=>{
+   await fire(all('stars')[0],'keydown',{key:'End'})
+   await click(all('noteToggle')[0])
+   await setInput(by('Заметка'),'Проверка черновика')
+ }
+ const medium=async i=>click(all('versions')[0].children[i])
+ await startAlbum(solange)
+ assert.equal(selectedFormat(),'Винил')
+ await medium(1)
+ assert.equal(selectedFormat(),'CD')
+ await medium(2)
+ assert.equal(selectedFormat(),'Кассета')
+ await setPersonal()
+ assert.deepEqual(snapshot(),emptyState)
+ await closeCard()
+ assert.deepEqual(snapshot(),emptyState)
+ await search()
+ await setInput(by('Поиск'),'Solange')
+ await fire(by('Поиск'),'keydown',{key:'Enter'})
+ assert.equal(all('detail')[0].attributes['aria-label'],solange.title)
+ assert.equal(all('stars')[0].attributes['aria-valuetext'],'Без оценки')
+ assert.equal(all('noteToggle')[0].children[0].textContent,'Добавить заметку')
+ await click(all('detail')[0])
+ assert.deepEqual(snapshot(),emptyState)
+ await search()
+ await choose(by('Формат при добавлении'),2)
+ const thumbnail=by('Открыть '+solange.title)
+ const touch={...data,pointerType:'touch'}
+ await fire(thumbnail,'pointerdown',touch)
+ events.pointerup(touch);await settle()
+ assert.equal(all('detail').length,0)
+ await openCard(thumbnail)
+ assert.equal(selectedFormat(),'CD')
+ await manual()
+ const onDesk={...data,clientX:1600,clientY:1010}
+ await fire(by('Положить на стол'),'pointermove',onDesk)
+ assert.equal(all('insert').length,1)
+ assert.deepEqual(snapshot(),emptyState)
+ await esc()
+ assert.deepEqual(snapshot(),emptyState)
+ await startAlbum(solange)
+ await setPersonal()
+ writeError=Object.assign(Error('denied'),{name:'QuotaExceededError'})
+ await click(all('primary')[0])
+ assert.deepEqual(snapshot(),emptyState)
+ assert.match(all('warning')[0].textContent,/не применены/)
+ writeError=null
+ const confirm=all('primary')[0]
+ await Promise.all([click(confirm),click(confirm)])
+ waitFrame()
+ const cd=snapshot()
+ assert.equal(cd.records.length,1)
+ assert.equal(cd.rows.flat().length,1)
+ assert.equal(cd.rows[2][0].id,solange.id)
+ assert.equal(cd.rows[2][0].format,'CD')
+ assert.equal(cd.records[0].note,'Проверка черновика')
+ assert.equal(cd.records[0].rating,5)
+ assert.equal(cd.dailyCount,1)
+ await search()
+ await openCard(by('Уже в коллекции · показать '+solange.title))
+ assert.equal(selectedFormat(),'CD')
+ assert.equal(all('noteToggle')[0].children[0].textContent,cd.records[0].note)
+ assert.equal(all('stars')[0].attributes['aria-valuenow'],'5')
+ await closeCard()
+ assert.deepEqual(snapshot(),cd)
+ await startAlbum(kid)
+ await setPersonal()
+ await manual()
+ await medium(2)
+ const handle=by('Перетащить носитель')
+ await fire(handle,'pointerdown',data)
+ events.pointermove(data);await settle()
+ events.pointerup({...data,clientX:10,clientY:20});await settle()
+ assert.ok(by('Перетащить носитель'))
+ assert.deepEqual(snapshot(),cd)
+ await move(by('Перетащить носитель'),onDesk.clientX,onDesk.clientY)
+ const tape=snapshot()
+ assert.equal(tape.records.length,2)
+ assert.equal(tape.rows.flat().length,2)
+ const cassette=tape.rows[2].find(i=>i.id===kid.id)
+ assert.equal(cassette.format,'Кассета')
+ assert.equal(cassette.slot,25)
+ assert.equal(cassette.rating,5)
+ assert.equal(cassette.note,'Проверка черновика')
+ assert.equal(tape.dailyCount,2)
+ await startAlbum(unplaced)
+ await manual()
+ await fire(by('Перетащить носитель'),'pointerdown',touch)
+ events.pointermove({...onDesk,pointerType:'touch'});await settle()
+ events.pointercancel(touch);await settle()
+ events.pointerup(onDesk);await settle()
+ assert.deepEqual(snapshot(),tape)
+ await startAlbum(unplaced)
+ await manual()
+ writeError=Object.assign(Error('denied'),{name:'QuotaExceededError'})
+ await fire(by('Положить на стол'),'click',{...onDesk,detail:1})
+ writeError=null
+ assert.deepEqual(snapshot(),tape)
+ // A placement started before midnight belongs to the day of confirmation.
+ await startAlbum(unplaced)
+ await manual()
+ dateOffset+=86400000
+ await fire(by('Положить на стол'),'click',{...onDesk,pointerType:'touch',detail:1})
+ const nextDay=snapshot()
+ assert.notEqual(nextDay.limitDate,tape.limitDate)
+ assert.equal(nextDay.dailyCount,1)
+ assert.equal(nextDay.records.length,3)
+ assert.equal(nextDay.rows.flat().length,3)
+ const cdCopy=nextDay.rows[2].find(i=>i.id===unplaced.id)
+ assert.equal(cdCopy.format,'CD')
+ assert.equal(cdCopy.slot,25)
+ // Unlike a draft, an owned thumbnail can still move the real item.
+ await search()
+ await move(by('Открыть '+unplaced.title),1200,1010)
+ const moved=snapshot()
+ assert.equal(moved.dailyCount,1)
+ assert.equal(moved.rows.flat().length,3)
+ assert.deepEqual(moved.records,nextDay.records)
+ assert.notEqual(moved.rows[2].find(i=>i.uid===cdCopy.uid).slot,cdCopy.slot)
+ console.log('Placement: Solange, draft metadata, Enter, touch, cancellation, double confirmation, CD and cassette slot OK')
  console.log('React actions and remount OK')
  process.exit(0)
 }

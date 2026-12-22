@@ -706,17 +706,18 @@ export function Room({storage}){
   }
   function inspectResult({a,item,entries}){
     if(panel==='mine'){selectMine(a.id,entries);return}
-    if(item)inspect(item)
-    else inspect(fresh(a,format||a.format),undefined,searchDraft(a))
+    if(panel==='drawer')return inspect(item)
+    if(item)return selectLocation(item.uid)
+    inspect(fresh(a,format||a.format),undefined,searchDraft(a))
   }
   function selectLocation(uid){
     const found=locate(collection.get().rows,uid)
     if(!found){notify(errors.stale);return}
     const target=pageOf(found.r)
-    if(target===collection.get().page)transition.current?.settle()
-    else if(!go(target,true))return
-    setPanel(null)
-    reveal(found.item,found.r)
+    if(target!==collection.get().page&&!go(target,true))return
+    const snapshot=collection.get(),actual=locate(snapshot.rows,uid)
+    if(!actual||pageOf(actual.r)!==snapshot.page){notify(errors.stale);return}
+    inspect(actual.item)
   }
   function selectMine(id,entries){
     if(entries.length===1)selectLocation(entries[0].item.uid)
@@ -743,14 +744,18 @@ export function Room({storage}){
   function result(hit){
     if(panel==='mine')return mineResult(hit)
     const {a,item,r}=hit
-    const id=item||fresh(a,format||a.format)
-    const intent=item?{type:'move'}:searchDraft(a)
+    const medium=item?.format||format||a.format
+    const copy=!item&&searchDraft(a).type==='copy'
+    const open=()=>inspectResult(hit)
+    // Only placed items can start a move. Their pointerup already handles a short click.
+    const preview=item?{onPointerDown:e=>grab(e,item,true),onClick:e=>{if(!e.detail)open()}}:{onClick:open}
     return el('div',{className:'result'+(panel==='drawer'&&drawerTarget===item?.uid?' drawerTarget':''),key:item?.uid||a.id},
-      el('button',{className:'preview',onPointerDown:e=>grab(e,id,true,intent),onClick:e=>{if(!e.detail)inspect(id,undefined,item?null:intent)},'aria-label':'Открыть '+a.title},
+      el('button',{className:'preview',...preview,'aria-label':'Открыть '+a.title},
         el('img',{src:cover(a),draggable:false,alt:'',loading:'lazy'})),
-      el('button',{className:'text',ref:panel==='drawer'&&drawerTarget===item?.uid?drawerFocus:undefined,onClick:()=>inspect(id,undefined,item?null:intent)},el('strong',null,a.title),el('small',null,a.artist+' · '+a.year+' · '+fmt(id.format)+(item?' · '+label(r):intent.type==='copy'?' · В библиотеке':''))),
-      el('button',{className:'round',onClick:()=>{if(panel==='drawer')inspect(item);else if(item){setPanel(null);go(pageOf(r),true);reveal(item,r)}else placeDraft(id,intent)},
-        'aria-label':item?'Уже в коллекции · показать '+a.title:'Добавить '+a.title,title:item?'Показать в коллекции':intent.type==='copy'?'Разместить в этом шкафу':'Добавить '+destination(id)},icon(item?'right':'plus',18)))
+      el('button',{className:'text',ref:panel==='drawer'&&drawerTarget===item?.uid?drawerFocus:undefined,onClick:open},el('strong',null,a.title),el('small',null,a.artist+' · '+a.year+' · '+fmt(medium)+(item?' · '+label(r):copy?' · В библиотеке':''))),
+      el('button',{className:'round',onClick:open,'aria-haspopup':'dialog',
+        'aria-label':item?'Уже в коллекции · показать '+a.title:'Добавить '+a.title,
+        title:panel==='drawer'?'Показать в коллекции':item?'Открыть карточку':copy?'Выбрать носитель для этого шкафа':'Выбрать носитель и место'},icon(item?'right':'plus',18)))
   }
   function reveal(item,r){
     cancelReveal()
