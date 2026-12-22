@@ -144,13 +144,9 @@ export class RoomView{
       this.room=root
       // The two speakers are optional modules. Their floor contacts follow
       // visibility and transforms, leaving the baked floor clean.
-      const {x,y,z,width,depth}=speakerContact
       for(const [index,name] of modules.speakers.entries()){
         const speaker=root.getObjectByName(name)
-        const pad=this.models.shadow(speaker,width,depth)
-        // Child transforms here are local to a metre-based speaker mesh.
-        pad.scale.multiplyScalar(1/units.scale)
-        pad.position.set((index?x:-x)/units.scale,y/units.scale,z/units.scale)
+        this.models.speakerShadow(speaker,speakerContact,index?1:-1,units.scale)
       }
       this.scene.add(root)
       this.wake()

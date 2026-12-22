@@ -15,7 +15,7 @@
     "centre": 292, "step": 152, "cell": 188, "columns": 10, "rows": 3,
     "slotInsetX": 2, "slotInsetZ": 4
   },
-  "speakerContact": {"x": 1216, "y": -811.7, "z": 100, "width": 155, "depth": 292},
+  "speakerContact": {"x": 1216, "y": -811.7, "z": 100, "width": 151, "depth": 290, "feet": {"x": 60, "z": [-26, 227], "radius": 8.7}},
   "modules": {
     "floor": "Architecture", "drawers": ["Drawer-1", "Drawer-2", "Drawer-3", "Drawer-4"],
     "speakers": ["Speaker-L", "Speaker-R"], "sides": "Stiles", "crown": "Crown",

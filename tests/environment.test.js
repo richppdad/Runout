@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import * as T from 'three'
 import {createHash} from 'node:crypto'
-import {rack,desk,units,shelfY,glbPath,modules as parts,anchors,revision} from '../src/Dimensions.js'
+import {rack,desk,units,shelfY,glbPath,modules as parts,anchors,revision,speakerContact} from '../src/Dimensions.js'
+import {Workshop} from '../src/Models.js'
 import {modules} from '../src/Environment.js'
 import {camera,project,tablePoint,tableSlot,rest,hit,W,H} from '../src/Scene.js'
 import {layout,span,headroom,deskSize,columnX,alongDesk} from '../src/collection.js'
@@ -26,9 +27,9 @@ function mesh(name){
   g.setIndex(attribute(p.indices))
   return new T.Mesh(g.scale(units.scale,units.scale,units.scale),new T.MeshBasicMaterial())
 }
-test('R10.2 modules share one atlas, contain no editions, retain grain and light UV sets',()=>{
+test('R10.2 room and towers use separate atlases, contain no editions, retain grain and light UV sets',()=>{
   assert.equal(glb.meshes.length,modules.length)
-  assert.equal(glb.images.length,1)
+  assert.equal(glb.images.length,2)
   assert.equal(glb.materials[0].pbrMetallicRoughness.baseColorTexture.texCoord,1)
   for(const name of modules){
     const part=node(name)
@@ -82,16 +83,30 @@ test('raycasts against the shipped GLB agree with both LP rows, every desk slot 
 })
 
 test('approved R10.2 file, metre units, module identities and unlit atlas',()=>{
-  assert.equal(createHash('sha256').update(bytes).digest('hex'),'c48b9d980c1160d6625c49930c7aead3ed8c214bd16fe0f7e6d7eafe360552b4')
-  // The packed geometry, both UV sets and indices still match Beta 1.1.
-  const atlas=glb.bufferViews[glb.images[0].bufferView]
-  const geometry=bytes.subarray(28+size,28+size+atlas.byteOffset)
-  assert.equal(createHash('sha256').update(geometry).digest('hex'),'dfdcfbf6e01d3614c9d98bd253a6b8149f97b96bddcb75e092661bc8a6974674')
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),'a97633dafd45a4cecf216b0849e5260edd55960471db5ae1fa87b99a98e72b92')
+  // Hash the original 1.6.3 room atlas and every non-speaker mesh buffer.
+  const unchanged=createHash('sha256')
+  function append(i){
+    const v=glb.bufferViews[i],start=28+size+v.byteOffset
+    unchanged.update(bytes.subarray(start,start+v.byteLength))
+  }
+  for(const m of glb.meshes){
+    const p=m.primitives[0],tower=parts.speakers.includes(m.name)
+    assert.equal(p.material,tower?1:0)
+    if(!tower)for(const a of [...Object.values(p.attributes),p.indices])append(glb.accessors[a].bufferView)
+  }
+  append(glb.images[0].bufferView)
+  assert.equal(unchanged.digest('hex'),'79bca790677ac6bcb8aa03509dc8689202fa4dc5f02140815435b254259aac3d')
   assert.equal(units.scale,1000)
   assert.equal(glb.scenes[glb.scene].name,'Runout '+revision)
   assert.deepEqual(glb.meshes.map(m=>m.name).sort(),[...modules].sort())
-  assert.equal(glb.materials.length,1)
-  assert.ok(glb.materials[0].extensions.KHR_materials_unlit)
+  assert.equal(glb.materials.length,2)
+  glb.materials.forEach((mat,i)=>{
+    assert.ok(mat.extensions.KHR_materials_unlit)
+    const tex=mat.pbrMetallicRoughness.baseColorTexture
+    assert.equal(tex.texCoord,1)
+    assert.equal(glb.textures[tex.index].source,i)
+  })
   assert.equal(glb.nodes.filter(n=>n.extras?.slot!==undefined).length,deskSize)
   for(const name of modules){
     const part=node(name)
@@ -146,4 +161,41 @@ test('front right support corners project to the original Blender camera pixels'
   check({x,y:shelfY(0),z},1692.696,353.898)
   check({x,y:shelfY(1),z},1692.696,590.000)
   check(tablePoint(desk.width/2,desk.depth),1766.320,783.551)
+})
+
+test('both towers match the original footprint and all eight floor contacts',()=>{
+  const workshop=new Workshop()
+  const near=(a,b)=>assert.ok(Math.abs(a-b)<.02,String(a)+' vs '+b)
+  for(const [i,name] of parts.speakers.entries()){
+    const tower=mesh(name),side=i?1:-1,cx=side*1216
+    const box=new T.Box3().setFromObject(tower)
+    near(box.min.x,cx-75.5)
+    near(box.max.x,cx+75.5)
+    near(box.min.y,-812)
+    near(box.max.y,-101)
+    near(box.min.z,-50)
+    near(box.max.z,246.32)
+    const partsList=node(name).extras.parts
+    assert.equal(partsList.filter(s=>s.includes('Isolator')).length,4)
+    assert.equal(partsList.filter(s=>s.includes('Socket')).length,12)
+    const pad=workshop.speakerShadow(tower,speakerContact,side,units.scale)
+    const {width,height,data}=pad.material.map.image
+    function alpha(x,z){
+      return data[4*(Math.floor(height/2+pad.position.z*1000-z)*width+Math.floor(width/2+x))+3]
+    }
+    for(const x of [-60,60])for(const z of [-26,227]){
+      const ray=new T.Raycaster(new T.Vector3(cx+x,-820,z),new T.Vector3(0,1,0),0,20)
+      near(ray.intersectObject(tower,false)[0].point.y,-812)
+      assert.ok(alpha(x,z)>235&&alpha(x,z)>alpha(0,z))
+    }
+    assert.ok(alpha(111,100)<12)
+    const surface=(dx,y)=>new T.Raycaster(new T.Vector3(cx+dx,y,300),new T.Vector3(0,0,-1))
+      .intersectObject(tower,false)[0].point.z
+    near(surface(0,-248),244.5-11.55)
+    near(surface(0,-555.86),244.5+1.33)
+    near(surface(0,-351),244.5)
+    near(surface(0,-757),244.5)
+    assert.ok(surface(41,-248)-surface(14,-248)>10)
+  }
+  workshop.dispose()
 })

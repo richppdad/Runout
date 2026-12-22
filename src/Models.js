@@ -99,6 +99,37 @@ export class Workshop {
     plane.visible=alpha>0
     if(plane.visible&&plane.material.opacity!==alpha)plane.material=this.print(name,true,alpha)
   }
+  speakerShadow(parent,mount,side,scale){
+    const {x,y,z,width,depth,feet}=mount
+    // One mask per pair. The broad penumbra belongs to the plinth and
+    // the tight lobes sit directly underneath the four rubber isolators.
+    const w=width+80,h=depth+80
+    const material=this.get('tower-contact',()=>{
+      const pixels=new Uint8Array(w*h*4)
+      for(let row=0;row<h;row++)for(let col=0;col<w;col++){
+        const dx=Math.abs(col+.5-w/2)
+        // Texture v=0 points towards the front of the room after rotation.
+        const dz=h/2-row-.5
+        const edge=Math.hypot(Math.max(0,dx-width/2+19),Math.max(0,Math.abs(dz)-depth/2+19))
+        const broad=.73*Math.exp(-.5*(edge/22)**2)
+        const nearest=Math.min(Math.abs(z+dz-feet.z[0]),Math.abs(z+dz-feet.z[1]))
+        const distance=Math.hypot(dx-feet.x,nearest)
+        const local=.93*Math.exp(-.5*(Math.max(0,distance-feet.radius)/5.5)**2)
+        pixels[4*(row*w+col)+3]=Math.round(255*(1-(1-broad)*(1-local)))
+      }
+      const map=new THREE.DataTexture(pixels,w,h)
+      map.magFilter=THREE.LinearFilter
+      map.minFilter=THREE.LinearMipmapLinearFilter
+      map.generateMipmaps=true
+      map.needsUpdate=true
+      this.cache.set('tower-contact-map',map)
+      return new THREE.MeshBasicMaterial({map,transparent:true,depthWrite:false})
+    })
+    const shadow=this.plane(parent,material,side*x/scale,y/scale,z/scale,w/scale,h/scale)
+    shadow.rotation.x=-Math.PI/2
+    shadow.renderOrder=1
+    return shadow
+  }
   shadow(p,w,d,small=false){
     const contact=this.plane(p,this.print('occlusion',true,.99),0,.34,0,Math.max(w*1.24,w+15),small?d*1.43:Math.min(d+108,319))
     contact.rotation.x=-Math.PI/2
