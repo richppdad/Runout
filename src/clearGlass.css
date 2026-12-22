@@ -1,0 +1,55 @@
+.room [data-clear] {
+  --cg-film: linear-gradient(180deg, rgba(255,246,233,.026), transparent 41%, transparent 70%, rgba(0,0,0,.016));
+  isolation: isolate;
+  border: 1px solid transparent;
+  background: var(--cg-film), rgba(255,255,255,.014);
+  -webkit-backdrop-filter: blur(3px) saturate(110%);
+  backdrop-filter: blur(3px) saturate(110%) var(--cg-lens, );
+  box-shadow: 0 3px 9px rgba(7,4,2,.11);
+}
+
+/* Both optics are clipped to the perimeter. Only the reflection moves. */
+.room [data-clear]::before,
+.room [data-clear="follow"]::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: -1;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.room [data-clear]::before {
+  padding: 1.15px;
+  background: rgba(255,246,232,.43);
+}
+.room [data-clear="static"]::after { content: none }
+.room [data-clear="follow"]::after {
+  padding: 1.35px;
+  opacity: 0;
+  transition: opacity .25s ease;
+  box-shadow: none;
+  background: radial-gradient(ellipse 76px 46px at var(--lg-x,50%) var(--lg-y,50%),
+    rgba(255,245,228,.58) 0%, rgba(255,245,228,.27) 30%, rgba(255,245,228,.08) 57%, transparent 82%);
+}
+.room .searchTrigger.glass {
+  color: #F5EDE3;
+  transition: transform 120ms ease-out, color 200ms;
+}
+.room .searchTrigger.glass:hover { color: #fff9ed }
+.room .searchTrigger.glass:active { transform: translateX(-50%) scale(.96) }
+@media (hover:hover) and (pointer:fine) {
+  .room [data-clear="follow"]:is(:hover,:focus-visible,:has(:focus-visible))::after { opacity: .88 }
+}
+@media (hover:none), (pointer:coarse) {
+  .room [data-clear="follow"]:active::after { opacity: .7 }
+}
+@media (prefers-reduced-motion:reduce) {
+  .room [data-clear="follow"]::after, .room .searchTrigger.glass { transition: none }
+  .room .searchTrigger.glass:active { transform: translateX(-50%) }
+}

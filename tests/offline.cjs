@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const html=fs.readFileSync(process.argv[2]||'Runout-Beta-1.6.3.2.html','utf8')
 class Element{
  constructor(tag,doc,ns='http://www.w3.org/1999/xhtml'){
-   this.nodeType=1;this.nodeName=this.tagName=tag.toUpperCase();this.ownerDocument=doc;this.namespaceURI=ns;this.children=[];this.events={};this.style={setProperty(k,v){this[k]=v}};this.attributes={};this.dataset={}
+   this.nodeType=1;this.nodeName=this.tagName=tag.toUpperCase();this.ownerDocument=doc;this.namespaceURI=ns;this.children=[];this.events={};this.style={removeProperty(k){delete this[k]},setProperty(k,v){this[k]=v}};this.attributes={};this.dataset={}
  }
  get options(){return this.children}
  get value(){return this._value??this.attributes.value??''}
@@ -104,7 +104,18 @@ async function test(){
    assert.equal('disabled' in by('Предыдущий шкаф').attributes,number===1)
    assert.equal('disabled' in by('Следующий шкаф').attributes,number===3)
  }
- await click(by('Добавить первый альбом'));await click(by('Показать каталог'))
+ const trigger=by('Добавить первый альбом'),pill=all('cabinetPill')[0]
+ for(const node of [trigger,pill]){
+   assert.equal(node.attributes['data-clear'],'follow')
+   assert.equal(node.events.pointermove.length,1)
+ }
+ assert.ok(!trigger.children.some(n=>n.tagName==='I'))
+ await click(trigger);await click(by('Показать каталог'))
+ for(const node of [trigger,pill])assert.equal(node.events.pointermove.length,0)
+ for(const node of [all('search glass')[0],all('matches glass')[0]]){
+   assert.equal(node.attributes['data-clear'],'static')
+   assert.equal(node.events.pointermove,undefined)
+ }
  assert.equal(all('result').length,20)
  await click(by('Добавить Illmatic'))
  assert.equal(snapshot().rows[0][0].id,'24a2')

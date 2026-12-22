@@ -23,9 +23,9 @@ test('empty and occupied cabinets share one search button and the same handler',
     assert.equal(button.props.onClick,open)
     assert.equal(button.props.className,'searchTrigger glass'+(empty?' firstAlbum':''))
     assert.equal(button.props['aria-label'],empty?'Добавить первый альбом':'Открыть поиск')
-    const [label,separator,loupe]=button.props.children
+    const [label,loupe]=button.props.children
     assert.equal(label.props.children,empty?'Добавить первый альбом':'Поиск альбомов')
-    assert.equal(separator.props['aria-hidden'],true)
+    assert.equal(button.props.children.length,2)
     assert.deepEqual(loupe,{name:'search',size:23})
   }
 })

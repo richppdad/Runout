@@ -1,4 +1,5 @@
 import React from 'react'
+import {useClearGlass} from './ClearGlass.js'
 import {albums} from './albums.js'
 import {rack,shelfY} from './Dimensions.js'
 import {sizes,headroom,width,createCollection,dailyLimit,noteLimit,words,catalog,clamp,cover,formats,fresh,insertion,copyPlan,layout,load,locate,matches,pageCount,localDay,span,used,pageOf,smallRow,footprint,deskSize,goal,cabinetLabel} from './collection.js'
@@ -209,6 +210,7 @@ export function Room({storage}){
   const [mineOpen,setMineOpen]=useState(null),[drawerTarget,setDrawerTarget]=useState(null)
   const [minePage,setMinePage]=useState(null),[mineSort,setMineSort]=useState('position')
   const drawerFocus=useRef(null)
+  const triggerGlass=useClearGlass(true),searchGlass=useClearGlass(),resultsGlass=useClearGlass()
   const fan=useRef(),peek=useRef(),[note,setNote]=useState(null)
   const [slice,setSlice]=useState(40)
   const canvas=useRef(),stage=useRef(),viewport=useRef(),view=useRef(),input=useRef(),closeButton=useRef()
@@ -761,10 +763,10 @@ export function Room({storage}){
     const full=expanded||!!q
     return el('div',{className:'curtain',onPointerDown:e=>{if(e.target===e.currentTarget)dismiss()}},
       el('aside',{className:'catalog'+(full?' open':''),role:'dialog','aria-label':'Поиск по альбомам'},
-        el('div',{className:'search glass'},el('span',{className:'brand'},panel==='drawer'?'Ящик':'Runout'),icon('search',19),el('input',{ref:input,placeholder:'Альбом или исполнитель',value:q,onKeyDown:e=>{if(e.key==='ArrowDown'||e.key==='Enter'){e.preventDefault();expand(true);if(full&&results.length&&e.key==='Enter'){inspectResult(results[0])}}},onChange:e=>{setQ(e.target.value);setSlice(40);setMineOpen(null)},'aria-label':'Поиск',autoComplete:'off'}),
+        el('div',{className:'search glass',ref:panel==='drawer'?null:searchGlass},el('span',{className:'brand'},panel==='drawer'?'Ящик':'Runout'),icon('search',19),el('input',{ref:input,placeholder:'Альбом или исполнитель',value:q,onKeyDown:e=>{if(e.key==='ArrowDown'||e.key==='Enter'){e.preventDefault();expand(true);if(full&&results.length&&e.key==='Enter'){inspectResult(results[0])}}},onChange:e=>{setQ(e.target.value);setSlice(40);setMineOpen(null)},'aria-label':'Поиск',autoComplete:'off'}),
           el('button',{className:'end',type:'button',onClick:()=>full?dismiss():expand(true),'aria-label':full?'Закрыть поиск':'Показать каталог'},icon(full?'close':'down',17)),
           el(SearchQuota,{left})),
-        full&&el('div',{className:'matches glass'},
+        full&&el('div',{className:'matches glass',ref:panel==='drawer'?null:resultsGlass},
         panel!=='drawer'&&el('div',{className:'bar'+(panel==='mine'?' mineBar':'')},
           el('div',{className:'tabs',style:{'--part':panel==='mine'?1:0}},...['catalog','mine'].map((tab,i)=>el('button',{key:tab,className:panel===tab?'selected':'',onClick:()=>search(tab,true)},i?'Мои · '+count:'Каталог'))),
           panel==='catalog'&&el('label',{className:'formatLabel'},el('span',null,'Формат'),el('select',{className:'filters','aria-label':'Формат при добавлении',value:format,onChange:e=>setFormat(e.target.value)},...['',...formats].map(f=>el('option',{key:f,value:f},fmt(f)||'Авто')))),
@@ -806,13 +808,14 @@ export function Room({storage}){
   }
   return el('div',{className:'room'+(fallback?' fallback':'')+(moving?' moving':'')+(active?' inspecting':'')+(panel?' searching':'')},
     el('svg',{className:'optics',width:0,height:0,'aria-hidden':true},
+      el('defs',{id:'clear-lenses'}),
       el('filter',{id:'refract',x:'0%',y:'0%',width:'100%',height:'100%',colorInterpolationFilters:'sRGB'},
         el('feTurbulence',{type:'fractalNoise',baseFrequency:'.008 .021',numOctaves:1,seed:5,result:'flow'}),
         el('feDisplacementMap',{in:'SourceGraphic',in2:'flow',scale:9,xChannelSelector:'R',yChannelSelector:'G'}))),
     moving&&drag.manual&&el('div',{className:'cancelArea',onPointerDown:dismiss}),
     !panel&&!active&&el('header',null,el('span',{className:'wordmark'},'Runout'),
       moving?el('div',{className:'tools glass'},el('button',{className:'add',onClick:dismiss,title:'Отмена','aria-label':'Отмена'},icon('close',20))):
-        el(SearchTrigger,{open:()=>search(),icon,empty:vacant})),
+        el(SearchTrigger,{glassRef:triggerGlass,open:()=>search(),icon,empty:vacant})),
     !panel&&!active&&el(CabinetControls,{page,pages,goRelative,icon,names:cabinetNames,renamable:!moving,rename:(target,name)=>{
       if(collection.get().page!==target)return false
       return !collection.apply({type:'rename',page:target,name}).error

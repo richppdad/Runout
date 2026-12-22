@@ -1,4 +1,5 @@
 import React from 'react'
+import {useClearGlass} from './ClearGlass.js'
 import {cabinetTitle,cabinetInput} from './collection.js'
 const el=React.createElement
 const {useLayoutEffect,useRef,useState}=React
@@ -7,10 +8,10 @@ export function cabinetIsEmpty(rows,page){
   return rows.slice(3*page,3*page+3).every(row=>!row.length)
 }
 
-export function SearchTrigger({open,icon,empty=false}){
+export function SearchTrigger({open,icon,empty=false,glassRef}){
   const label=empty?'Добавить первый альбом':'Поиск альбомов'
-  return el('button',{className:'searchTrigger glass'+(empty?' firstAlbum':''),onClick:open,title:'Поиск · ⌘ K','aria-label':empty?label:'Открыть поиск'},
-    el('span',null,label),el('i',{'aria-hidden':true}),icon('search',23))
+  return el('button',{ref:glassRef,className:'searchTrigger glass'+(empty?' firstAlbum':''),onClick:open,title:'Поиск · ⌘ K','aria-label':empty?label:'Открыть поиск'},
+    el('span',null,label),icon('search',23))
 }
 export function SearchQuota({left}){
   return el('div',{className:'searchQuota'+(left<=3?' low':''),role:'status',
@@ -27,7 +28,7 @@ export function CabinetExpansion({count,threshold,page,pages,open,icon}){
 }
 
 export function CabinetControls({page,pages,goRelative,icon,names,renamable,rename}){
-  return el('nav',{className:'cabinetPill','aria-label':'Шкафы'},
+  return el('nav',{ref:useClearGlass(true),className:'cabinetPill','aria-label':'Шкафы'},
     el('button',{className:'cabinetArrow','aria-label':'Предыдущий шкаф',disabled:!page,onClick:()=>goRelative(-1)},icon('left',18)),
     el(CabinetName,{key:page,page,names,renamable,rename}),
     el('button',{className:'cabinetArrow','aria-label':'Следующий шкаф',disabled:page+1>=pages,onClick:()=>goRelative(1)},icon('right',18)))

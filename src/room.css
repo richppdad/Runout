@@ -265,7 +265,7 @@ header{z-index:5;pointer-events:none;display:flex;align-items:center;justify-con
 
 /* Main-room controls only. The existing search, inspector and Satin Glass
    previews retain their material and layout except for the relocated quota. */
-.searchTrigger.glass,.placementFormats.glass{
+.placementFormats.glass{
  background:linear-gradient(155deg,#fff4df18,transparent 48%,#ffdfbd10),#291b1230;
  border-color:#ffe9c65e;
  backdrop-filter:blur(6px) saturate(108%);-webkit-backdrop-filter:blur(6px) saturate(108%);
@@ -280,9 +280,6 @@ header{z-index:5;pointer-events:none;display:flex;align-items:center;justify-con
  font-size:clamp(15px,1.23vw,21px);white-space:nowrap;
 }
 .searchTrigger.glass.firstAlbum{width:clamp(265px,23vw,365px)}
-.searchTrigger i{height:48%;width:1px;background:#ffe8cd32;margin-left:auto}
-.searchTrigger:hover{background-color:#59392150;border-color:#ffe9c68a;color:#fff9ec}
-.searchTrigger:active{background-color:#c49d742e}
 .searchTrigger svg{width:clamp(18px,1.5vw,25px);height:auto}
 header .tools{position:absolute;left:50%;transform:translateX(-50%)}
 .cabinetPill {
@@ -302,11 +299,6 @@ header .tools{position:absolute;left:50%;transform:translateX(-50%)}
   grid-template-columns: 44px minmax(0, 1fr) 44px;
   align-items: center;
 
-  background: rgba(255, 255, 255, 0.05);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-
-  border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 24px;
 }
 
