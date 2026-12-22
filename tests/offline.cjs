@@ -1,6 +1,6 @@
 // Headless integration check of React events in the saved HTML. WebGL and DOM are mocked.
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm')
-const html=fs.readFileSync(process.argv[2]||'Runout-Beta-1.6.3.1.html','utf8')
+const html=fs.readFileSync(process.argv[2]||'Runout-Beta-1.6.3.2.html','utf8')
 class Element{
  constructor(tag,doc,ns='http://www.w3.org/1999/xhtml'){
    this.nodeType=1;this.nodeName=this.tagName=tag.toUpperCase();this.ownerDocument=doc;this.namespaceURI=ns;this.children=[];this.events={};this.style={setProperty(k,v){this[k]=v}};this.attributes={};this.dataset={}
@@ -26,7 +26,7 @@ class Element{
  setAttributeNS(ns,k,v){this.setAttribute(k,v)}
  removeAttribute(k){delete this.attributes[k]}
  addEventListener(k,fn){(this.events[k]??=[]).push(fn)}
- removeEventListener(){}
+ removeEventListener(k,fn){this.events[k]=this.events[k]?.filter(f=>f!==fn)}
  showModal(){this.open=true}
  close(){this.open=false}
  getBoundingClientRect(){return {x:0,y:0,left:0,right:3004,top:0,width:3004,height:1502,bottom:1502}}
@@ -45,9 +45,9 @@ class Clock extends Date{
 }
 ctx.Date=Clock
 const events={},store={},queued=[]
-let writeError=null
+let writeError=null,writes=0
 Object.assign(ctx,{
- localStorage:{setItem(k,v){if(writeError)throw writeError;store[k]=v},getItem(k){return store[k]||null}},
+ localStorage:{setItem(k,v){writes++;if(writeError)throw writeError;store[k]=v},getItem(k){return store[k]||null}},
  ResizeObserver:class {observe(){} disconnect(){}},
  MutationObserver:class {observe(){} disconnect(){}},
  requestAnimationFrame(f){queued.push(f);return 1},cancelAnimationFrame(){},matchMedia(){return {matches:false}},
@@ -84,7 +84,26 @@ async function test(){
  assert.equal(all('ghost').length,0)
  assert.equal(all('emptyCabinet').length,0)
  assert.ok(by('Добавить первый альбом'));assert.equal(by('Открыть поиск'),undefined)
- assert.ok(by('Шкаф 1'));assert.ok(by('Предыдущий шкаф'));assert.ok(by('Следующий шкаф'))
+ const title=()=>all('cabinetTitle')[0]
+ assert.equal(all('cabinetPill').length,1)
+ assert.equal(all('cabinetName').length,1)
+ assert.ok(all('cabinetPill')[0].contains(title()))
+ assert.equal(all('cabinetDots').length+all('cabinetEditButton').length,0)
+ assert.equal(all('wordmark')[0].textContent,'Runout')
+ assert.equal(title().textContent,'Шкаф 1')
+ assert.ok(all('cabinetArrow').every(b=>'disabled' in b.attributes))
+ async function navigate(number){
+   const from=snapshot().page,step=Math.sign(number-1-from)
+   for(let i=from;i!==number-1;i+=step){
+     const arrow=by(step>0?'Следующий шкаф':'Предыдущий шкаф')
+     assert.ok(!('disabled' in arrow.attributes))
+     await click(arrow);waitFrame()
+     assert.equal(snapshot().page,i+step)
+     assert.equal(title().textContent,'Шкаф '+(i+step+1))
+   }
+   assert.equal('disabled' in by('Предыдущий шкаф').attributes,number===1)
+   assert.equal('disabled' in by('Следующий шкаф').attributes,number===3)
+ }
  await click(by('Добавить первый альбом'));await click(by('Показать каталог'))
  assert.equal(all('result').length,20)
  await click(by('Добавить Illmatic'))
@@ -119,7 +138,17 @@ async function test(){
    assert.equal(all('insert').length,1)
    events.pointerup({...data,clientX:x,clientY:y});await settle();waitFrame()
  }
+ // Simulate moving becoming active without a document-level outside press.
+ await click(title())
+ const abandoned=by('Название шкафа')
+ Object.getOwnPropertyDescriptor(Element.prototype,'value').set.call(abandoned,'Черновик')
+ await fire(abandoned,'input')
  await move(all('hit')[1],554,720)
+ await fire(abandoned,'focusout')
+ assert.ok(!by('Название шкафа'))
+ assert.equal(doc.events.pointerdown.length,0)
+ assert.equal(title().textContent,'Шкаф 1')
+ assert.ok(!snapshot().cabinetNames?.[0])
  assert.equal(snapshot().rows[1].length,1)
  await move(all('hit')[3],1600,1010)
  assert.equal(snapshot().rows[2][1].format,'Кассета')
@@ -272,7 +301,7 @@ async function test(){
  assert.ok(by('Уже в коллекции · показать Kid A'))
  assert.ok(!by('Добавить Kid A'))
  await esc()
- await click(by('Шкаф 2'));waitFrame()
+ await navigate(2)
  await search()
  assert.ok(by('Добавить Kid A'))
  assert.ok(all('result')[5].children[1].children[1].textContent.includes('В библиотеке'))
@@ -313,17 +342,19 @@ async function test(){
  assert.equal(snapshot().rows[0][0].uid,source.uid)
  await click(all('notice')[0].children.find(c=>c.tagName==='BUTTON'))
  assert.equal(snapshot().rows[5][0].uid,placed.rows[5][0].uid)
- await click(by('Шкаф 3'));waitFrame()
+ await navigate(3)
  await search()
  await click(all('text')[5]);await click(all('actions')[0].children[0])
  assert.equal(all('zone manual').length,2)
  await esc()
  assert.ok(!snapshot().rows[6].some(i=>i.id===kid.id))
  await search();await click(all('text')[5]);await click(all('actions')[0].children[0])
- await click(by('Шкаф 2'));waitFrame()
+ assert.ok('disabled' in title().attributes)
+ assert.ok(!by('Название шкафа'))
+ await navigate(2)
  assert.equal(all('placementFormats glass').length,0)
  assert.ok(!snapshot().rows[6].some(i=>i.id===kid.id))
- await click(by('Шкаф 3'));waitFrame()
+ await navigate(3)
  await search();await click(all('text')[5]);await click(all('actions')[0].children[0])
  await fire(all('zone manual')[1],'click',{button:0,detail:0})
  assert.equal(snapshot().rows[7][0].id,kid.id)
@@ -352,7 +383,7 @@ async function test(){
 
  // Thumbnail drag creates a new UID, but physically moving an existing
  // object through the same UI must preserve its UID and remove its source.
- await click(by('Шкаф 1'));waitFrame()
+ await navigate(1)
  await search()
  const repeated=by('Добавить '+unplaced.title)
  await move(all('preview')[4],650,700)
@@ -363,7 +394,7 @@ async function test(){
  assert.equal(snapshot().rows.flat().filter(i=>i.id===unplaced.id).length,2)
  await fire(by(unplaced.artist+' — '+unplaced.title+' · Винил'),'click',{button:0,detail:0})
  await click(all('actions')[0].children[0])
- await click(by('Шкаф 2'));waitFrame()
+ await navigate(2)
  await fire(by('Поставить на полку 1'),'click',{detail:0,button:0})
  assert.equal(snapshot().rows[1].length,0)
  assert.equal(snapshot().rows[3][0].uid,flower.uid)
@@ -373,39 +404,81 @@ async function test(){
 
  // Cabinet organization: editorial controls are independent of physical data.
  const beforeName=snapshot(),currentPage=beforeName.page
- await click(by('Переименовать шкаф'))
- assert.ok(by('Название шкафа'))
- assert.equal(doc.activeElement,by('Название шкафа'))
- const inputName=async value=>{
-   const field=by('Название шкафа');Object.getOwnPropertyDescriptor(Element.prototype,'value').set.call(field,value)
-   await fire(field,'input')
+ const edit=async()=>{
+   await click(title())
+   assert.equal(doc.activeElement,field())
+   assert.equal(field().value,'')
+   assert.equal(field().attributes.placeholder,undefined)
  }
+ const field=()=>by('Название шкафа')
+ const inputName=async value=>{
+   Object.getOwnPropertyDescriptor(Element.prototype,'value').set.call(field(),value)
+   await fire(field(),'input')
+ }
+ const outside=async target=>{
+   for(const fn of doc.events.pointerdown||[])fn({target})
+   await settle()
+ }
+ const finish=async key=>{
+   const input=field(),n=writes
+   await fire(input,'keydown',{key})
+   await fire(input,'focusout')
+   assert.equal(writes-n,key==='Enter'&&input.value.trim()?1:0)
+   assert.equal(doc.activeElement,title())
+   assert.equal(doc.events.pointerdown.length,0)
+ }
+ await edit()
  await inputName(' Любимое ')
- await click(by('Сохранить название'))
+ await finish('Enter')
  assert.equal(snapshot().cabinetNames[currentPage],'Любимое')
  assert.deepEqual(snapshot().rows,beforeName.rows)
  assert.equal(snapshot().dailyCount,beforeName.dailyCount)
- assert.equal(doc.activeElement,by('Переименовать шкаф'))
- await click(by('Переименовать шкаф'));await inputName('Отменить')
- await fire(by('Название шкафа'),'keydown',{key:'Escape'})
+ await edit();await inputName('Отменить');await finish('Escape')
  assert.equal(snapshot().cabinetNames[currentPage],'Любимое')
- assert.ok(!by('Название шкафа'))
- await click(by('Переименовать шкаф'));await inputName('Не должно сохраниться')
- await click(by('Шкаф 1'));waitFrame()
- assert.ok(!by('Название шкафа'))
+ assert.ok(!field())
+ for(const value of ['','   ']){
+   await edit();await inputName(value);await finish('Enter')
+   assert.equal(snapshot().cabinetNames[currentPage],'Любимое')
+ }
+ await edit();await inputName('Черновик');await inputName('После blur')
+ await fire(field(),'focusout')
+ assert.equal(snapshot().cabinetNames[currentPage],'После blur')
+ await edit();await inputName('Имя\n')
+ assert.equal(field().attributes['aria-invalid'],'true')
+ assert.equal(all('cabinetNameError')[0].attributes.role,'alert')
+ await fire(field(),'keydown',{key:'Enter'})
+ assert.equal(snapshot().cabinetNames[currentPage],'После blur')
+ await inputName('Музыка')
+ await fire(field(),'keydown',{key:'Enter',isComposing:true})
+ assert.ok(field())
+ await inputName('Любимое')
+ const previous=by('Предыдущий шкаф'),oldField=field(),count=writes
+ await outside(previous);await fire(oldField,'focusout')
+ assert.equal(writes,count+1)
+ assert.notEqual(doc.activeElement,title())
+ await click(previous);waitFrame()
+ assert.equal(snapshot().page,0)
+ assert.ok(!field())
  assert.equal(snapshot().cabinetNames[currentPage],'Любимое')
  assert.ok(!snapshot().cabinetNames[0])
- await click(by('Переименовать шкаф'));await inputName('Любимое')
+ await edit();await inputName('Любимое')
  writeError=Object.assign(Error('denied'),{name:'QuotaExceededError'})
- await click(by('Сохранить название'))
- assert.ok(by('Название шкафа'))
+ await fire(field(),'keydown',{key:'Enter'})
+ assert.ok(field())
+ assert.equal(field().attributes['aria-invalid'],'true')
  assert.ok(!snapshot().cabinetNames[0])
  assert.match(all('warning')[0].textContent,/не применены/)
  writeError=null
- await click(by('Сохранить название'))
+ await finish('Enter')
  assert.equal(snapshot().cabinetNames[0],'Любимое')
  await remount()
  assert.equal(snapshot().cabinetNames[0],'Любимое')
+ assert.equal(title().textContent,'Любимое')
+ await edit();await inputName('Не сохранять при размонтировании')
+ await click(by('Открыть поиск'))
+ assert.equal(doc.events.pointerdown.length,0)
+ assert.equal(snapshot().cabinetNames[0],'Любимое')
+ await esc()
  await search();await click(all('tabs')[0].children[1])
  assert.equal(all('mineResult').length,2)
  assert.ok(by('Фильтр по шкафу'));assert.ok(by('Сортировка альбомов'))

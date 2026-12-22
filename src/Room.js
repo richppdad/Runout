@@ -6,7 +6,7 @@ import {RoomView,W,H,base,hit,planeFactor,frontZ,tableSlot,tablePolygon} from '.
 
 import {installFan} from './FanInput.js'
 import {CabinetTrack,cabinetTarget,slideHeldAlbum,clickSound,useCabinetSwipe} from './navigation.js'
-import {CabinetControls,cabinetIsEmpty,SearchTrigger,SearchQuota,CabinetExpansion,CabinetName} from './MinimalInterface.js'
+import {CabinetControls,cabinetIsEmpty,SearchTrigger,SearchQuota,CabinetExpansion} from './MinimalInterface.js'
 
 import {indexLocations,mineResults,mineSorts} from './cabinetOrganization.js'
 
@@ -813,11 +813,10 @@ export function Room({storage}){
     !panel&&!active&&el('header',null,el('span',{className:'wordmark'},'Runout'),
       moving?el('div',{className:'tools glass'},el('button',{className:'add',onClick:dismiss,title:'Отмена','aria-label':'Отмена'},icon('close',20))):
         el(SearchTrigger,{open:()=>search(),icon,empty:vacant})),
-    !panel&&!active&&!moving&&el(CabinetName,{key:page,page,names:cabinetNames,icon,rename:(target,name)=>{
+    !panel&&!active&&el(CabinetControls,{page,pages,goRelative,icon,names:cabinetNames,renamable:!moving,rename:(target,name)=>{
       if(collection.get().page!==target)return false
       return !collection.apply({type:'rename',page:target,name}).error
     }}),
-    !panel&&!active&&el(CabinetControls,{page,pages,go,goRelative,icon,names:cabinetNames}),
     !panel&&!active&&drag?.manual&&el('div',{className:'placementFormats glass'},
       el('div',{className:'versions',style:{'--part':formats.indexOf(drag.item.format)}},...formats.map(f=>
         el('button',{key:f,'aria-pressed':f===drag.item.format,onClick:()=>centerItem(f===drag.item.format?drag.item:fresh(catalog.get(drag.item.id),f,drag.item),drag.intent)},fmt(f))))),

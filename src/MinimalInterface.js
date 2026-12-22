@@ -1,5 +1,5 @@
 import React from 'react'
-import {cabinetDefault,cabinetTitle,cabinetLabel,cabinetInput} from './collection.js'
+import {cabinetTitle,cabinetInput} from './collection.js'
 const el=React.createElement
 const {useLayoutEffect,useRef,useState}=React
 
@@ -26,82 +26,75 @@ export function CabinetExpansion({count,threshold,page,pages,open,icon}){
       atEnd?'Открыть шкаф':'Следующий'))
 }
 
-export function CabinetControls({page,pages,go,goRelative,icon,names}){
-  const dots=useRef()
-  useLayoutEffect(()=>{
-    const belt=dots.current,selected=belt?.children[page]
-    if(!selected)return
-    function reveal(){
-      const a=selected.getBoundingClientRect(),b=belt.getBoundingClientRect()
-      if(a.left<b.left)belt.scrollLeft-=b.left-a.left
-      else if(a.right>b.right)belt.scrollLeft+=a.right-b.right
-    }
-    reveal()
-    const resize=new ResizeObserver(reveal)
-    resize.observe(belt)
-    return ()=>resize.disconnect()
-  },[page,pages])
-  return el('nav',{className:'cabinetControls glass','aria-label':'Шкафы'},
+export function CabinetControls({page,pages,goRelative,icon,names,renamable,rename}){
+  return el('nav',{className:'cabinetPill','aria-label':'Шкафы'},
     el('button',{className:'cabinetArrow','aria-label':'Предыдущий шкаф',disabled:!page,onClick:()=>goRelative(-1)},icon('left',18)),
-    el('div',{className:'cabinetDots',ref:dots},
-      ...Array.from({length:pages},(_,i)=>el('button',{key:i,'aria-label':cabinetLabel(names,i),title:cabinetLabel(names,i),'aria-current':page===i?'true':undefined,
-        onClick:()=>go(i)}))),
+    el(CabinetName,{key:page,page,names,renamable,rename}),
     el('button',{className:'cabinetArrow','aria-label':'Следующий шкаф',disabled:page+1>=pages,onClick:()=>goRelative(1)},icon('right',18)))
 }
 
-
-// Local editor, keyed by cabinet identity in Room. Unmounting (navigation,
-// search, inspection or placement) abandons the draft without saving it.
-export function CabinetName({page,names,rename,icon}){
-  const [draft,setDraft]=useState(null),[error,setError]=useState('')
-  const root=useRef(),field=useRef(),pencil=useRef(),composing=useRef(false),restore=useRef(false)
+function CabinetName({page,names,renamable,rename}){
+  const [draft,setDraft]=useState(null),[error,setError]=useState(''),[failed,setFailed]=useState(false)
+  const field=useRef(),title=useRef(),composing=useRef(false),restore=useRef(false)
+  const committed=useRef(false),saveRef=useRef(),outsidePending=useRef(false)
   const editing=draft!==null,label=cabinetTitle(names,page)
   function close(focus=false){
+    committed.current=true
     restore.current=focus
     composing.current=false
-    setDraft(null);setError('')
+    setDraft(null);setError('');setFailed(false)
   }
   function update(value){
     const next=cabinetInput(value)
+    setFailed(false)
     if(next===null){setError('Недопустимый символ в названии');return}
     setDraft(next);setError('')
   }
-  function save(){
-    if(composing.current||error)return
-    if(rename(page,draft))close(true)
+  function save(focus=false){
+    if(!renamable||!editing||committed.current||composing.current||error)return
+    if(!draft.trim())return close(focus)
+    if(rename(page,draft))close(focus)
+    else setFailed(true)
   }
+  saveRef.current=save
   useLayoutEffect(()=>{
     if(!editing){
-      if(restore.current){restore.current=false;pencil.current?.focus({preventScroll:true})}
+      if(restore.current){restore.current=false;title.current?.focus({preventScroll:true})}
       return
     }
-    field.current?.focus({preventScroll:true})
-    field.current?.select()
-    const outside=e=>{if(!root.current?.contains(e.target))close()}
+    if(!renamable){close();return}
+    field.current.focus({preventScroll:true})
+    field.current.select()
+    function outside(e){
+      if(field.current?.contains(e.target))return
+      // A pointer press can also blur the field, even after a failed write.
+      outsidePending.current=true
+      saveRef.current()
+    }
     document.addEventListener('pointerdown',outside,true)
     return ()=>document.removeEventListener('pointerdown',outside,true)
-  },[editing])
-  return el('div',{className:'cabinetName',ref:root,onKeyDown:e=>{
+  },[editing,renamable])
+  const message=error||(failed?'Не удалось сохранить название':'')
+  return el('div',{className:'cabinetName',onKeyDown:e=>{
     if(!editing)return
     e.stopPropagation()
-    if(e.key==='Escape'&&!composing.current&&!e.nativeEvent?.isComposing){e.preventDefault();close(true)}
+    if(composing.current||e.nativeEvent?.isComposing||e.keyCode===229)return
+    if(e.key==='Escape'){e.preventDefault();close(true)}
+    if(e.key==='Enter'){e.preventDefault();saveRef.current(true)}
   }},
-    editing?el(React.Fragment,null,
-      el('input',{ref:field,className:'cabinetField',value:draft,placeholder:cabinetDefault(page),
-        'aria-label':'Название шкафа',autoComplete:'off','aria-invalid':!!error,
+    editing&&renamable?el(React.Fragment,null,
+      el('input',{ref:field,className:'cabinetField',value:draft,
+        'aria-label':'Название шкафа',autoComplete:'off','aria-invalid':!!message,
         onCompositionStart:()=>{composing.current=true},
         onCompositionEnd:e=>{composing.current=false;update(e.currentTarget.value)},
         onPaste:e=>{if(cabinetInput(e.clipboardData.getData('text'))===null){e.preventDefault();setError('Недопустимый символ в названии')}},
         onChange:e=>composing.current?setDraft(e.target.value):update(e.target.value),
-        onKeyDown:e=>{
-          if(e.key==='Enter'&&!composing.current&&!e.nativeEvent?.isComposing&&e.keyCode!==229){e.preventDefault();save()}
-        }}),
-      el('button',{className:'cabinetEditButton',type:'button','aria-label':'Сохранить название',title:'Сохранить',onClick:save,disabled:!!error},icon('check',17)),
-      el('button',{className:'cabinetEditButton',type:'button','aria-label':'Отменить переименование',title:'Отменить',onClick:()=>close(true)},icon('close',17)),
-      error&&el('span',{className:'cabinetNameError',role:'alert'},error)):
-      el(React.Fragment,null,
-        el('span',{className:'cabinetTitle',title:label},label),
-        el('button',{ref:pencil,className:'cabinetEditButton','aria-label':'Переименовать шкаф',title:'Переименовать '+label,onClick:()=>{
-          setError('');setDraft(names?.[page]||'')
-        }},icon('pencil',17))))
+        onFocus:()=>{outsidePending.current=false},
+        onBlur:()=>{if(!outsidePending.current)saveRef.current();outsidePending.current=false}}),
+      message&&el('span',{className:'cabinetNameError',role:'alert'},message)):
+      el('button',{ref:title,className:'cabinetTitle',type:'button',title:label,disabled:!renamable,
+        'aria-label':'Переименовать шкаф · '+label,onClick:()=>{
+          committed.current=false;outsidePending.current=false
+          setDraft('')
+        }},label))
 }
