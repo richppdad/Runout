@@ -1,4 +1,5 @@
 import React from 'react'
+import {SearchFilter,useSearchLayout} from './SearchMenu.js'
 import {useClearGlass} from './ClearGlass.js'
 import {albums} from './albums.js'
 import {rack,shelfY} from './Dimensions.js'
@@ -214,6 +215,7 @@ export function Room({storage}){
   const fan=useRef(),peek=useRef(),[note,setNote]=useState(null)
   const [slice,setSlice]=useState(40)
   const canvas=useRef(),stage=useRef(),viewport=useRef(),view=useRef(),input=useRef(),closeButton=useRef()
+  const searchLayout=useSearchLayout(stage,!!panel&&panel!=='drawer')
   const revealFrame=useRef(),revealTimer=useRef()
   const pending=useRef(),timer=useRef(),arrive=useRef(),restore=useRef(),last=useRef(),scroll=useRef(null)
   const locations=React.useMemo(()=>indexLocations(rows),[rows])
@@ -259,6 +261,7 @@ export function Room({storage}){
     peek.current?.(item?{item,...screen}:null)
   }
   function search(mode='catalog',open=false){
+    if(!panel&&mode!=='drawer')searchLayout.capture()
     expand(open||mode!=='catalog')
     announce(null);setNote(current=>current?.undo?current:null);setPanel(mode);setQ('');setSlice(40);setMineOpen(null);setDrawerTarget(null)
   }
@@ -281,9 +284,17 @@ export function Room({storage}){
     if(collection.apply({type:'page',page:p}).error)return false
     return true
   }
+  function navigateMineCabinet(direction){
+    if(transition.current?.running||dragTransition.current?.playState==='running')return
+    const snapshot=collection.get(),target=snapshot.page+direction
+    if(target<0||target>=pageCount(snapshot.rows))return
+    if(!go(target,true)||collection.get().page!==target)return
+    setPanel('mine');expand(true);setMineOpen(null)
+    if(minePage!==null){setMinePage(target);setSlice(40)}
+  }
   function expandCabinet(){
     if(transition.current?.running||dragTransition.current?.playState==='running')return
-    if(page<pages-1){setPanel(null);go(page+1);return}
+    if(page<pages-1)return navigateMineCabinet(1)
     const result=collection.apply({type:'expand'})
     if(result.error==='write')return
     if(result.error){notify('До следующего шкафа · '+count+' / '+threshold);return}
@@ -760,27 +771,29 @@ export function Room({storage}){
     })
   }
   function list(){
-    const full=expanded||!!q
+    const full=expanded||!!q,drawer=panel==='drawer'
     return el('div',{className:'curtain',onPointerDown:e=>{if(e.target===e.currentTarget)dismiss()}},
-      el('aside',{className:'catalog'+(full?' open':''),role:'dialog','aria-label':'Поиск по альбомам'},
-        el('div',{className:'search glass',ref:panel==='drawer'?null:searchGlass},el('span',{className:'brand'},panel==='drawer'?'Ящик':'Runout'),icon('search',19),el('input',{ref:input,placeholder:'Альбом или исполнитель',value:q,onKeyDown:e=>{if(e.key==='ArrowDown'||e.key==='Enter'){e.preventDefault();expand(true);if(full&&results.length&&e.key==='Enter'){inspectResult(results[0])}}},onChange:e=>{setQ(e.target.value);setSlice(40);setMineOpen(null)},'aria-label':'Поиск',autoComplete:'off'}),
+      el('aside',{ref:drawer?null:searchLayout.dialog,className:'catalog'+(full?' open':'')+(drawer?'':' albumSearch'),role:'dialog','aria-label':'Поиск по альбомам'},
+        el('div',{className:'search glass',ref:panel==='drawer'?null:searchGlass},drawer&&el('span',{className:'brand'},'Ящик'),icon('search',19),el('input',{ref:input,placeholder:'Альбом или исполнитель',value:q,onKeyDown:e=>{if(e.key==='ArrowDown'||e.key==='Enter'){e.preventDefault();expand(true);if(full&&results.length&&e.key==='Enter'){inspectResult(results[0])}}},onChange:e=>{setQ(e.target.value);setSlice(40);setMineOpen(null)},'aria-label':'Поиск',autoComplete:'off'}),
           el('button',{className:'end',type:'button',onClick:()=>full?dismiss():expand(true),'aria-label':full?'Закрыть поиск':'Показать каталог'},icon(full?'close':'down',17)),
-          el(SearchQuota,{left})),
+          el(SearchQuota,{left,concise:!drawer})),
         full&&el('div',{className:'matches glass',ref:panel==='drawer'?null:resultsGlass},
         panel!=='drawer'&&el('div',{className:'bar'+(panel==='mine'?' mineBar':'')},
           el('div',{className:'tabs',style:{'--part':panel==='mine'?1:0}},...['catalog','mine'].map((tab,i)=>el('button',{key:tab,className:panel===tab?'selected':'',onClick:()=>search(tab,true)},i?'Мои · '+count:'Каталог'))),
-          panel==='catalog'&&el('label',{className:'formatLabel'},el('span',null,'Формат'),el('select',{className:'filters','aria-label':'Формат при добавлении',value:format,onChange:e=>setFormat(e.target.value)},...['',...formats].map(f=>el('option',{key:f,value:f},fmt(f)||'Авто')))),
+          panel==='catalog'&&el('div',{className:'formatLabel'},el('span',null,'Формат'),
+            el(SearchFilter,{label:'Формат при добавлении',value:format,icon,onChange:setFormat,
+              options:['',...formats].map(f=>[f,fmt(f)||'Авто'])})),
           panel==='mine'&&el('div',{className:'mineFilters'},
-            el('select',{className:'filters','aria-label':'Фильтр по шкафу',value:minePage===null?'':String(minePage),
-              onChange:e=>{setMinePage(e.target.value===''?null:Number(e.target.value));setSlice(40);setMineOpen(null)}},
-              el('option',{value:''},'Все шкафы'),...Array.from({length:pages},(_,p)=>el('option',{key:p,value:String(p)},cabinetLabel(cabinetNames,p)))),
-            el('select',{className:'filters','aria-label':'Сортировка альбомов',value:mineSort,
-              onChange:e=>{setMineSort(e.target.value);setSlice(40)}},...mineSorts.map(([id,text])=>el('option',{key:id,value:id},text))))),
+            el(SearchFilter,{label:'Фильтр по шкафу',value:minePage===null?'':String(minePage),icon,
+              options:[['','Все шкафы'],...Array.from({length:pages},(_,p)=>[String(p),cabinetLabel(cabinetNames,p)])],
+              onChange:value=>{setMinePage(value===''?null:Number(value));setSlice(40);setMineOpen(null)}}),
+            el(SearchFilter,{label:'Сортировка альбомов',value:mineSort,options:mineSorts,icon,
+              onChange:value=>{setMineSort(value);setSlice(40)}}))),
 
         el('div',{className:'results'},...results.slice(0,slice).map(result),
           !results.length&&el('p',null,panel==='mine'&&!count?'Коллекция пока пуста':panel==='mine'&&minePage!==null&&!q?'В этом шкафу пока нет альбомов':'Ничего не найдено'),
           results.length>slice&&el('button',{className:'secondary',onClick:()=>setSlice(slice+40)},'Показать ещё')),
-        panel==='mine'&&el(CabinetExpansion,{count,threshold,pages,page,open:expandCabinet,icon}))))
+        panel==='mine'&&el(CabinetExpansion,{count,threshold,pages,page,open:expandCabinet,previous:()=>navigateMineCabinet(-1),icon}))))
   }
   function detail(){
     return el('div',{className:'detail',role:'dialog','aria-modal':true,'aria-label':a.title,onClick:e=>{if(e.target===e.currentTarget)dismiss()}},

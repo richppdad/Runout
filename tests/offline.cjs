@@ -1,9 +1,9 @@
 // Headless integration check of React events in the saved HTML. WebGL and DOM are mocked.
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm')
-const html=fs.readFileSync(process.argv[2]||'Runout-Beta-1.6.3.3.html','utf8')
+const html=fs.readFileSync(process.argv[2]||'Runout-Beta-1.6.3.4.html','utf8')
 class Element{
  constructor(tag,doc,ns='http://www.w3.org/1999/xhtml'){
-   this.nodeType=1;this.nodeName=this.tagName=tag.toUpperCase();this.ownerDocument=doc;this.namespaceURI=ns;this.children=[];this.events={};this.style={removeProperty(k){delete this[k]},setProperty(k,v){this[k]=v}};this.attributes={};this.dataset={}
+   this.nodeType=1;this.nodeName=this.tagName=tag.toUpperCase();this.ownerDocument=doc;this.namespaceURI=ns;this.children=[];this.events={};this.style={getPropertyValue(k){return this[k]},removeProperty(k){delete this[k]},setProperty(k,v){this[k]=v}};this.attributes={};this.dataset={}
  }
  get options(){return this.children}
  get value(){return this._value??this.attributes.value??''}
@@ -13,6 +13,13 @@ class Element{
  get clientWidth(){return 3004}
  get scrollWidth(){return 3004}
  matches(){return false}
+ closest(selector){return selector==='.room'?root:null}
+ querySelector(selector){return this.all.find(n=>n.attributes.class?.split(' ').includes(selector.slice(1)))}
+ toggleAttribute(k,on){if(on)this.setAttribute(k,'');else this.removeAttribute(k)}
+ get offsetHeight(){return 64}
+ get offsetWidth(){return 480}
+ get offsetTop(){return 10}
+ scrollIntoView(){}
  focus(){doc.activeElement=this}
  select(){}
  contains(n){return this.all.includes(n)}
@@ -104,6 +111,15 @@ async function test(){
    assert.equal('disabled' in by('Предыдущий шкаф').attributes,number===1)
    assert.equal('disabled' in by('Следующий шкаф').attributes,number===3)
  }
+ events.keydown({key:'k',metaKey:true,target:by('Добавить первый альбом'),preventDefault(){}})
+ await settle()
+ assert.equal(doc.activeElement,by('Поиск'))
+ assert.equal(all('matches glass').length,0)
+ await fire(by('Поиск'),'keydown',{key:'ArrowDown'})
+ assert.equal(all('matches glass').length,1)
+ events.keydown({key:'Escape',preventDefault(){}})
+ await settle()
+ assert.ok(by('Добавить первый альбом'))
  const trigger=by('Добавить первый альбом'),pill=all('cabinetPill')[0]
  for(const node of [trigger,pill]){
    assert.equal(node.attributes['data-clear'],'follow')
@@ -116,6 +132,37 @@ async function test(){
    assert.equal(node.attributes['data-clear'],'static')
    assert.equal(node.events.pointermove,undefined)
  }
+ assert.equal(all('brand').length,0)
+ assert.equal(root.all.filter(n=>n.tagName==='SELECT').length,0)
+ const format=by('Формат при добавлении')
+ assert.equal(format.attributes.role,'combobox')
+ await fire(format,'keydown',{key:'Enter'})
+ assert.equal(format.attributes['aria-expanded'],'true')
+ await fire(format,'keydown',{key:'End'})
+ assert.equal(format.attributes['aria-activedescendant'],all('runout-filter-option').at(-1).attributes.id)
+ await fire(format,'keydown',{key:'Home'})
+ await fire(format,'keydown',{key:'ArrowDown'})
+ await fire(format,'keydown',{key:' '})
+ assert.equal(format.attributes.title,'Винил')
+ await click(format)
+ await fire(format,'keydown',{key:'Escape'})
+ assert.equal(format.attributes['aria-expanded'],'false')
+ assert.ok(by('Поиск'))
+ await fire(format,'keydown',{key:'C'})
+ assert.equal(format.attributes['aria-activedescendant'],all('runout-filter-option')[2].attributes.id)
+ await fire(format,'keydown',{key:'Enter'})
+ assert.equal(format.attributes.title,'CD')
+ await click(format)
+ await fire(format,'keydown',{key:'Tab'})
+ assert.equal(format.attributes['aria-expanded'],'false')
+ await click(format)
+ for(const fn of doc.events.pointerdown)fn({target:by('Поиск'),pointerType:'touch'})
+ await settle()
+ assert.equal(format.attributes['aria-expanded'],'false')
+ assert.equal(doc.events.pointerdown.length,0)
+ await click(format)
+ await click(all('runout-filter-option')[0])
+ assert.equal(format.attributes.title,'Авто')
  assert.equal(all('result').length,20)
  await click(by('Добавить Illmatic'))
  assert.equal(snapshot().rows[0][0].id,'24a2')
@@ -493,14 +540,60 @@ async function test(){
  await search();await click(all('tabs')[0].children[1])
  assert.equal(all('mineResult').length,2)
  assert.ok(by('Фильтр по шкафу'));assert.ok(by('Сортировка альбомов'))
- const filter=by('Фильтр по шкафу');filter.value='1'
- await fire(filter,'change')
+ const filter=by('Фильтр по шкафу')
+ const choose=async (button,index)=>{
+   await click(button)
+   const options=all('runout-filter-option')
+   assert.equal(all('runout-filter-menu').length,1)
+   const name=options[index].children[0].textContent
+   await click(options[index])
+   assert.equal(button.attributes.title,name)
+   assert.equal(button.attributes['aria-expanded'],'false')
+   assert.equal(doc.activeElement,button)
+ }
+ const menu=all('matches glass')[0],query=by('Поиск'),sort=by('Сортировка альбомов')
+ const beforeNav=snapshot()
+ const step=async (label,page)=>{
+   await click(by(label))
+   assert.equal(snapshot().page,page)
+   assert.equal(all('matches glass')[0],menu)
+   assert.equal(by('Фильтр по шкафу'),filter)
+   assert.equal(snapshot().dailyCount,beforeNav.dailyCount)
+   assert.deepEqual(snapshot().rows,beforeNav.rows)
+ }
+ assert.equal(by('Предыдущий шкаф'),undefined)
+ await step('Следующий шкаф',1)
+ assert.equal(filter.attributes.title,'Все шкафы')
+ await step('Предыдущий шкаф',0)
+ await choose(filter,1)
+ await choose(sort,2)
+ Object.getOwnPropertyDescriptor(Element.prototype,'value').set.call(query,'Kid')
+ await fire(query,'input')
+ writeError=Object.assign(Error('denied'),{name:'QuotaExceededError'})
+ await step('Следующий шкаф',0)
+ assert.equal(filter.attributes.title,'Любимое · Шкаф 1')
+ writeError=null
+ await step('Следующий шкаф',1)
+ assert.equal(filter.attributes.title,'Любимое · Шкаф 2')
+ assert.equal(all('mineResult').length,1)
+ await step('Следующий шкаф',2)
+ assert.equal(by('Следующий шкаф'),undefined)
+ assert.ok(by('Добавить шкаф'))
+ assert.equal(filter.attributes.title,'Шкаф 3')
+ assert.equal(sort.attributes.title,'По исполнителю')
+ assert.equal(query.value,'Kid')
+ await step('Предыдущий шкаф',1)
+ await step('Предыдущий шкаф',0)
+ Object.getOwnPropertyDescriptor(Element.prototype,'value').set.call(query,'')
+ await fire(query,'input')
+ await choose(filter,2)
  assert.equal(snapshot().page,0)
  assert.equal(all('mineResult').length,2)
  assert.ok(!by('Расположения · Kid A'))
- const sort=by('Сортировка альбомов')
  for(const value of ['date','artist','title','year','rating','position']){
-   sort.value=value;await fire(sort,'change')
+   const sorts=(await import('../src/cabinetOrganization.js')).mineSorts
+   await choose(sort,sorts.findIndex(([id])=>id===value))
+   assert.equal(sort.attributes.title,sorts.find(([id])=>id===value)[1])
    assert.equal(snapshot().dailyCount,10)
    assert.equal(snapshot().page,0)
  }

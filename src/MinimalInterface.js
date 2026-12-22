@@ -13,18 +13,20 @@ export function SearchTrigger({open,icon,empty=false,glassRef}){
   return el('button',{ref:glassRef,className:'searchTrigger glass'+(empty?' firstAlbum':''),onClick:open,title:'Поиск · ⌘ K','aria-label':empty?label:'Открыть поиск'},
     el('span',null,label),icon('search',23))
 }
-export function SearchQuota({left}){
+export function SearchQuota({left,concise=false}){
   return el('div',{className:'searchQuota'+(left<=3?' low':''),role:'status',
-    title:'Осталось новых альбомов до полуночи'},left?'Новые альбомы сегодня: '+left:'Лимит новых альбомов исчерпан')
+    title:'Осталось новых альбомов до полуночи'},left?(concise?'Осталось сегодня: ':'Новые альбомы сегодня: ')+left:'Лимит новых альбомов исчерпан')
 }
 
-export function CabinetExpansion({count,threshold,page,pages,open,icon}){
+export function CabinetExpansion({count,threshold,page,pages,open,previous,icon}){
   const available=count>=threshold,atEnd=page===pages-1
   return el('div',{className:'cabinetExpansion'},
     el('span',null,atEnd?(available?'Новый шкаф доступен':'Новый шкаф · '+count+' / '+threshold):'Шкаф '+(page+1)+' / '+pages),
-    el('button',{className:'secondary',onClick:open,
-      'aria-label':atEnd?'Добавить шкаф':'Следующий шкаф'},atEnd?icon('plus',17):icon('right',17),
-      atEnd?'Открыть шкаф':'Следующий'))
+    el('div',{className:'cabinetExpansionActions'},
+      page>0&&el('button',{type:'button',className:'secondary',onClick:previous,'aria-label':'Предыдущий шкаф'},
+        icon('left',17),'Предыдущий'),
+      el('button',{type:'button',className:'secondary',onClick:open,'aria-label':atEnd?'Добавить шкаф':'Следующий шкаф'},
+        atEnd?icon('plus',17):icon('right',17),atEnd?'Открыть шкаф':'Следующий')))
 }
 
 export function CabinetControls({page,pages,goRelative,icon,names,renamable,rename}){

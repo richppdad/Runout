@@ -501,3 +501,185 @@ header .tools{position:absolute;left:50%;transform:translateX(-50%)}
 .mineFilters{min-width:0;display:flex;gap:5px;flex:1 1 240px;justify-content:flex-end}
 .mineFilters select{min-width:0;max-width:50%;flex:1 1 0;text-overflow:ellipsis}
 .mineLocation span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* All app styles below are scoped to the album catalog and My library. */
+.room .catalog.albumSearch {
+  display:flex; flex-direction:column; gap:var(--sl-gap,13px);
+  --sl-row-radius:9px;
+  --sl-control-bg:#120d0a80;
+  --sl-control-ink:#e4d4c4;
+  --sl-control-inset:inset 0 1px 3px #130a073d;
+  --sl-control-selected:linear-gradient(165deg,#f4e2c9,#dec4a5);
+  --sl-control-selected-shadow:inset 0 1px #fff6dd85,0 1px 4px #170e0b63;
+}
+.room .catalog.albumSearch > .search {flex:none}
+.room .catalog.albumSearch > .matches {
+  position:relative; top:auto; flex:0 1 auto; min-height:0;
+  max-height:min(var(--sl-results-cap),max(66px,calc(var(--sl-visible-height,100svh) - var(--sl-catalog-y,18svh) - var(--sl-search-h,82px) - var(--sl-gap,13px) - 16px - env(safe-area-inset-bottom))));
+}
+.room .catalog.albumSearch .bar{
+  flex:0 0 auto;flex-wrap:wrap;gap:8px 12px;padding:1px 4px 10px;
+}
+.room .catalog.albumSearch .bar .tabs{flex:none}
+.room .catalog.albumSearch .formatLabel{
+  gap:8px;margin-left:auto;white-space:nowrap;align-items:center;
+}
+.room .catalog.albumSearch .formatLabel .runout-filter{width:106px;flex:none}
+.room .catalog.albumSearch .mineBar{align-items:center;justify-content:space-between}
+.room .catalog.albumSearch .mineFilters{
+  display:grid;grid-template-columns:minmax(112px,.82fr) minmax(166px,1.18fr);
+  gap:7px;flex:1 1 300px;min-width:0;align-items:center;
+}
+.room .catalog.albumSearch .mineFilters .runout-filter{width:100%;max-width:none}
+@media(max-width:370px){
+  .room .catalog.albumSearch .mineFilters{grid-template-columns:minmax(0,1fr)}
+  .room .catalog.albumSearch .formatLabel .runout-filter{width:100px}
+}
+/* A true right-hand gutter even with overlay scrollbars: CSS gutter alone
+   does not reserve space for Mac overlay scrollbars. */
+.room .catalog.albumSearch .results{
+  min-height:0;flex:0 1 auto;padding-right:12px;padding-bottom:3px;
+  scrollbar-gutter:stable;scrollbar-width:thin;
+  scrollbar-color:rgba(226,206,184,.48) transparent;
+}
+@supports selector(::-webkit-scrollbar){
+  .room .catalog.albumSearch .results{scrollbar-width:auto;scrollbar-color:auto}
+  .room .catalog.albumSearch .results::-webkit-scrollbar{width:5px;height:5px}
+  .room .catalog.albumSearch .results::-webkit-scrollbar-track{background:transparent}
+  .room .catalog.albumSearch .results::-webkit-scrollbar-thumb{background:rgba(226,206,184,.48);border-radius:8px}
+  .room .catalog.albumSearch .results::-webkit-scrollbar-thumb:hover{background:rgba(226,206,184,.68)}
+}
+/* Preserve the real cover assets and their square thumbnail geometry. */
+.room .catalog.albumSearch .result{
+  border-radius:var(--sl-row-radius);transition:background-color .15s ease;
+}
+.room .catalog.albumSearch .result:hover,
+.room .catalog.albumSearch .result:has(:focus-visible){
+  background:rgba(255,246,232,.047);
+}
+.room .catalog.albumSearch .result .preview img{
+  border-radius:var(--sl-row-radius);box-shadow:0 1px 3px rgba(0,0,0,.20);
+}
+.room .catalog.albumSearch .result .round{
+  border-color:rgba(245,237,227,.15);transition:color .15s,background-color .15s,border-color .15s,transform .12s;
+}
+.room .catalog.albumSearch .result .round:hover{border-color:rgba(245,237,227,.36);background:rgba(245,237,227,.07);color:#fff4e4}
+.room .catalog.albumSearch .result .round:active{transform:scale(.96)}
+.room .catalog.albumSearch .end{color:#e7d5c0}
+.room .catalog.albumSearch :is(.end,.round):focus-visible{
+  outline:1.5px solid rgba(245,237,227,.68);outline-offset:2px;
+}
+.room .catalog.albumSearch .searchQuota{color:#c8b5a0}
+.room .catalog.albumSearch .searchQuota.low{color:#e8b66b}
+
+/* Approved top-anchored search, aligned to the actual trigger center.
+   These rules do not alter the room, the closed capsules or their glass. */
+.room .catalog.albumSearch{
+  /* Keep the released capsule unchanged; only the open header moves.
+     The crown bounds come from the measured stage and actual R10.2 geometry. */
+  --sl-preferred-search-h:clamp(64px,calc(4vw + 12px),80px);
+  --sl-safe-top:calc(6px + env(safe-area-inset-top));
+  --sl-wanted-top:max(calc(10px + env(safe-area-inset-top)),calc(var(--sl-anchor-top,10px) + 1px));
+  --sl-open-top:max(var(--sl-safe-top),min(var(--sl-wanted-top),calc(var(--sl-crown-top,120px) - 57px - 5px)));
+  --sl-expanded-search-h:clamp(57px,calc(var(--sl-crown-top,120px) - var(--sl-open-top) - 5px),var(--sl-preferred-search-h));
+  top:var(--sl-open-top);
+  --sl-results-cap:min(68svh,610px);
+  transform-origin:50% 0%;
+  animation:sl-expand-trigger .24s cubic-bezier(.22,.7,.28,1) both;
+}
+/* The input and quota remain readable even where the crown leaves little space. */
+.room .catalog.albumSearch > .search:has(.searchQuota){
+  min-height:var(--sl-expanded-search-h);padding-block:3px 2px;
+}
+.room .catalog.albumSearch .cabinetExpansion{flex-wrap:wrap;row-gap:7px}
+.room .catalog.albumSearch .cabinetExpansion > span{flex:1 1 auto;min-width:0}
+.room .catalog.albumSearch .cabinetExpansion .cabinetExpansionActions{
+  display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;margin-left:auto;min-width:0;
+}
+.room .catalog.albumSearch .cabinetExpansion .cabinetExpansionActions button{min-height:30px}
+@media(max-width:370px){
+  .room .catalog.albumSearch .cabinetExpansion .cabinetExpansionActions{width:100%}
+}
+@media(min-width:761px){
+  .room .curtain:has(> .catalog.albumSearch)::before{
+    content:"Runout";position:absolute;left:max(3vw,calc((100vw - var(--lim)) / 2 + .9vw));
+    top:env(safe-area-inset-top);height:calc(var(--top) - env(safe-area-inset-top));
+    display:grid;align-items:center;color:var(--ink);
+    font:clamp(24px,2.3vw,34px)/1 var(--serif);letter-spacing:-.064em;
+    text-shadow:0 1px 6px #1f120955;pointer-events:none;z-index:0;
+  }
+}
+@keyframes sl-expand-trigger{
+  from{opacity:.4;transform:translateX(-50%) scale(var(--sl-start-x,.46),var(--sl-start-y,.56))}
+  to{opacity:1;transform:translateX(-50%) scale(1)}
+}
+.room .catalog.albumSearch .bar{position:relative;z-index:3;overflow:visible}
+.room .catalog.albumSearch .mineFilters{position:relative}
+/* The original Catalog/My tab track is the source of truth for each filter.
+   No separate opaque fill, glass effect or change in opacity on hover. */
+.room .catalog.albumSearch .bar .tabs{
+  background:var(--sl-control-bg);box-shadow:var(--sl-control-inset)
+}
+.room .catalog.albumSearch .bar .tabs:before{
+  background:var(--sl-control-selected);box-shadow:var(--sl-control-selected-shadow)
+}
+.room .catalog.albumSearch .bar .tabs button:not(.selected){color:var(--sl-control-ink)}
+.room .catalog.albumSearch .bar .tabs button.selected{color:#2b1d15}
+.room .catalog.albumSearch .runout-filter{
+  position:relative;min-width:0;max-width:100%;isolation:isolate;
+  --filter-bg:var(--sl-control-bg);--filter-ink:var(--sl-control-ink);
+  --filter-active:var(--sl-control-selected);
+}
+.room .catalog.albumSearch .runout-filter[data-open="true"]{z-index:8}
+.room .catalog.albumSearch .runout-filter-trigger{
+  width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;
+  box-sizing:border-box;min-width:0;height:34px;padding:0 10px 0 11px;
+  border:0;border-radius:18px;background:var(--filter-bg);color:var(--filter-ink);
+  font:14px 'PT Sans',Arial,sans-serif;text-align:left;
+  box-shadow:var(--sl-control-inset);backdrop-filter:none;-webkit-backdrop-filter:none;
+  cursor:pointer;transition:color .15s ease;
+}
+.room .catalog.albumSearch .runout-filter-trigger:hover{background:var(--filter-bg);color:#fff2df}
+.room .catalog.albumSearch .runout-filter-trigger:focus-visible{outline:1.5px solid rgba(245,237,227,.66);outline-offset:2px}
+.room .catalog.albumSearch .runout-filter-value{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.room .catalog.albumSearch .runout-filter-trigger svg{width:14px;height:14px;flex:0 0 14px;color:currentColor;transition:transform .16s ease}
+.room .catalog.albumSearch .runout-filter[data-open="true"] .runout-filter-trigger{border-radius:17px 17px 0 0;background:var(--filter-bg)}
+.room .catalog.albumSearch .runout-filter[data-open="true"] .runout-filter-trigger svg{transform:rotate(180deg)}
+.room .catalog.albumSearch .runout-filter-menu{
+  position:absolute;z-index:10;top:100%;left:0;right:0;
+  width:100%;min-width:0;max-height:min(252px,var(--filter-menu-height,252px));
+  overflow-y:auto;overscroll-behavior:contain;
+  background:#120d0af2;color:var(--filter-ink);padding:3px 4px 5px;
+  border:0;border-radius:0 0 17px 17px;
+  box-shadow:0 7px 15px rgba(10,5,2,.24);backdrop-filter:none;-webkit-backdrop-filter:none;
+  scrollbar-width:thin;scrollbar-color:#a8937a70 transparent;
+  animation:sl-filter-in .13s ease-out both;transform-origin:top center;
+}
+@keyframes sl-filter-in{from{opacity:0}to{opacity:1}}
+.room .catalog.albumSearch .runout-filter-option{
+  display:flex;align-items:center;justify-content:space-between;gap:6px;
+  min-height:31px;padding:6px 7px;border-radius:10px;
+  color:var(--filter-ink);font:14px/1.25 'PT Sans',Arial,sans-serif;
+  text-align:left;cursor:pointer;user-select:none;
+}
+.room .catalog.albumSearch .runout-filter-option span{min-width:0;overflow-wrap:anywhere}
+.room .catalog.albumSearch .runout-filter-option svg{width:13px;height:13px;flex:0 0 13px}
+.room .catalog.albumSearch .runout-filter-option[data-active="true"]:not([aria-selected="true"]){background:#ffffff0d;color:#fff4e5}
+.room .catalog.albumSearch .runout-filter-option[aria-selected="true"]{background:var(--filter-active);color:#2b1d15;box-shadow:var(--sl-control-selected-shadow)}
+.room .catalog.albumSearch .runout-filter-option[aria-selected="true"][data-active="true"]{box-shadow:inset 0 0 0 1px rgba(255,247,235,.48)}
+@media(prefers-reduced-motion:reduce){
+  .room .catalog.albumSearch,.room .catalog.albumSearch *{animation:none!important;transition:none!important}
+  .room .catalog.albumSearch .result .round:active{transform:none}
+}
+
+/* Keep the header and controls reachable when the keyboard leaves little room. */
+.room .catalog.albumSearch .search > svg {display:block}
+.room .catalog.albumSearch .cabinetExpansion {flex:none}
+.room .catalog.albumSearch .runout-filter-menu {touch-action:pan-y}
+.room .curtain:has(> .albumSearch[data-compact]) {max-height:var(--sl-visible-height);overflow-y:auto;overscroll-behavior:contain}
+.room .catalog.albumSearch[data-compact] {top:var(--sl-safe-top);padding-bottom:10px}
+.room .catalog.albumSearch[data-compact] > .matches {max-height:max(210px,calc(var(--sl-visible-height) - 100px))}
+.room .catalog.albumSearch[data-compact] .bar {gap:4px 8px;padding-bottom:4px}
+@media(max-width:370px){
+  .room .catalog.albumSearch[data-compact] > .matches {max-height:max(270px,calc(var(--sl-visible-height) - 100px))}
+}
