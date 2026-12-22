@@ -83,8 +83,16 @@ test('raycasts against the shipped GLB agree with both LP rows, every desk slot 
 })
 
 test('approved R10.2 file, metre units, module identities and unlit atlas',()=>{
-  assert.equal(createHash('sha256').update(bytes).digest('hex'),'a97633dafd45a4cecf216b0849e5260edd55960471db5ae1fa87b99a98e72b92')
-  // Hash the original 1.6.3 room atlas and every non-speaker mesh buffer.
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),'f1d0b76ab9b57cec2b1e14fdd9d5d6a1ed8bf5373212bb037bd356e81816f80d')
+  // All 1.6.3.5 geometry, UVs, indices and the separate speaker atlas stay byte-identical.
+  const fixed=createHash('sha256')
+  glb.bufferViews.forEach((view,i)=>{
+    if(i===glb.images[0].bufferView)return
+    const start=28+size+view.byteOffset
+    fixed.update(bytes.subarray(start,start+view.byteLength))
+  })
+  assert.equal(fixed.digest('hex'),'68bb8744bab876deb3d010492cc7a6b08c6fac333b851d5086af17b237938f2b')
+  // Hash the Refined Walnut room atlas and every non-speaker mesh buffer.
   const unchanged=createHash('sha256')
   function append(i){
     const v=glb.bufferViews[i],start=28+size+v.byteOffset
@@ -96,7 +104,7 @@ test('approved R10.2 file, metre units, module identities and unlit atlas',()=>{
     if(!tower)for(const a of [...Object.values(p.attributes),p.indices])append(glb.accessors[a].bufferView)
   }
   append(glb.images[0].bufferView)
-  assert.equal(unchanged.digest('hex'),'79bca790677ac6bcb8aa03509dc8689202fa4dc5f02140815435b254259aac3d')
+  assert.equal(unchanged.digest('hex'),'9461be7dce10d411f3bc71bef2813c8abf7e2ab4558efcc48e425b2922211796')
   assert.equal(units.scale,1000)
   assert.equal(glb.scenes[glb.scene].name,'Runout '+revision)
   assert.deepEqual(glb.meshes.map(m=>m.name).sort(),[...modules].sort())
