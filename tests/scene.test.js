@@ -1,6 +1,6 @@
 import {prepareVinyl,vinylTarget} from '../src/Vinyl.js'
 import {rack} from '../src/Dimensions.js'
-import {planFan} from '../src/Fan.js'
+import {createRibbon} from '../src/Fan.js'
 import {sample} from './fixtures.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -246,18 +246,19 @@ test('a held neighbour stops shading a recessed fold, independent of row index',
   v.models.dispose()
 })
 test('fan contacts shrink inside the shelf before cache capture and return after cancellation',()=>{
-  const v=shadowView(),row=sample(130,'LP')[0],group=layout(row).slice(-5)
+  const v=shadowView(),row=sample(130,'LP')[0],cells=layout(row)
   v.populate([row],0)
   v.draw(0)
   const edge=v.items.get(row.at(-1).uid),initial=edge.shadow.position.clone()
-  assert.ok(v.beginFan(planFan(group,2,group[2].x,-980,980,.533),row.at(-1).uid))
+  const ribbon=createRibbon(cells,cells.length-1,cells.at(-1).x,-980,980,.533)
+  assert.ok(v.beginFan(ribbon,()=>{}))
   let alpha=1
   for(let t=8;t<340;t+=8){
     v.draw(t)
     const s=edge.shadow,next=s.visible?s.material.opacity:0
     assert.ok(next<=alpha&&alpha-next<.16)
     if(s.visible)assert.ok(s.position.z+s.scale.y/2<=rack.front+1e-8)
-    if(v.fan.progress>=.43)for(const [,node] of v.fan.nodes)assert.ok(!node.shadow.visible)
+    if(v.fan.progress>=.43)for(const uid of v.fan.members.keys())assert.ok(!v.items.get(uid).shadow.visible)
     alpha=next
   }
   v.endFan(true)

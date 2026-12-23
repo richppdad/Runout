@@ -108,11 +108,16 @@ const Peek=React.forwardRef(function Peek(_,ref){
     if(!node||!point||point.leaving)return
     const {width,height}=node.getBoundingClientRect()
     if(point.fan){
-      const {left,right,top,bottom}=point.fan
-      const flip=innerWidth-right<left
-      const x=flip?left-width-12:right+12
-      const fits=x>=10&&x+width<=innerWidth-10
-      const y=fits?point.y-height/2:top>innerHeight-bottom?top-height-12:bottom+12
+      const {top,bottom,upper}=point.fan
+      let x=point.fan.x-width/2
+      let y=upper?top-height-10:bottom+10
+      const search=upper&&node.closest('.room')?.querySelector('.searchTrigger')?.getBoundingClientRect()
+      if(search&&y<search.bottom+4&&x+width>search.left-6&&x<search.right+6){
+        // Keep short captions directly over the chosen fold. Move taller
+        // titles beside the trigger if they cannot fit under it.
+        if(search.bottom+4+height<=top+10)y=search.bottom+4
+        else x=point.fan.x<innerWidth/2?search.left-width-8:search.right+8
+      }
       node.style.left=clamp(x,10,Math.max(10,innerWidth-width-10))+'px'
       node.style.top=clamp(y,10,Math.max(10,innerHeight-height-10))+'px'
       return
@@ -137,7 +142,7 @@ const Peek=React.forwardRef(function Peek(_,ref){
   const album=catalog.get(tip.item.id)
   return el('div',{ref:box,className:tip.leaving?'tip-out':'tip','aria-hidden':true},
     !tip.fan&&el('img',{src:cover(album),alt:''}),
-    el('div',{className:'tip-caption'},el('strong',null,album.title),el('span',null,album.artist)))
+    el('div',{className:'tip-caption',style:tip.fan?.upper?{maxWidth:'min(24em, 44vw)'}:undefined},el('strong',null,album.title),el('span',null,album.artist)))
 })
 
 function Remove({last,confirm}){

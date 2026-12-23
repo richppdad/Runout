@@ -5,7 +5,7 @@ import * as THREE from 'three'
 import {frame,rack,desk,units,modules,shelfY,speakerContact,revision} from './Dimensions.js'
 import {environment,release} from './Environment.js'
 import {FanLayer} from './FanLayer.js'
-import {poseFan,openMs,closeMs} from './Fan.js'
+import {poseFan,placeLeaf,offsetOf,scrollRibbon,advanceRibbon,selectRibbon,stepRibbon,windowOf,fanDuration} from './Fan.js'
 import {Workshop} from './Models.js'
 import {layout,clamp,sizes,smallY,deskAngle,alongDesk,columnX,catalog} from './collection.js'
 
@@ -129,6 +129,19 @@ export function pose(model,item,t,tilt=0,vertical=0,turn=tilt){
   model.rotation.x=.055+vertical*.3
   model.rotation.z=-.019*tilt
 }
+// In a closed LP model each of the six planes is axis-aligned in sleeve
+// space, with its centre on its outward normal. Cull the back planes before
+// submitting the draw, including the reversed axes of face-out albums.
+const localEye=new THREE.Vector3(),inverse=new THREE.Quaternion()
+function visiblePaper(body,camera){
+  localEye.copy(camera.position).sub(body.position)
+    .applyQuaternion(inverse.copy(body.quaternion).invert()).divide(body.scale)
+  for(const part of body.children){
+    const p=part.position
+    part.visible=localEye.dot(p)>p.lengthSq()
+  }
+}
+
 export class RoomView{
   constructor(canvas,renderer,onFailure){
     this.renderer=renderer||new THREE.WebGLRenderer({canvas,antialias:true,alpha:true,powerPreference:'low-power'})
@@ -244,7 +257,7 @@ export class RoomView{
       this.removeItem(n)
       this.items.delete(id)
     }
-    if(this.layer&&keep.size<128){
+    if(this.layer&&keep.size<32){
       this.layer.dispose()
       this.layer=null
     }
@@ -329,28 +342,83 @@ export class RoomView{
       for(const item of rows[r]||[]){const a=catalog.get(item.id);if(a)this.models.texture(a.id)}
     }
   }
-  primeFan(group){
-    // Upload only the nearby print maps during dwell, before motion starts.
-    for(const cell of group){
-      const print=this.items.get(cell.item.uid)?.body.userData.print
-      if(print?.material.map.image)this.renderer.initTexture?.(print.material.map)
-    }
+  primeFan(ribbon){
+    const offset=offsetOf(ribbon)
+    for(let i=Math.max(0,Math.floor(offset)-2);i<Math.min(ribbon.cells.length,Math.ceil(offset)+ribbon.count+2);i++)
+      this.warmPrint(ribbon.cells[i])
   }
-  beginFan(plan,selected,onOpen){
-    if(this.fan||plan.some(({cell})=>{
-      const n=this.items.get(cell.item.uid)
+  warmPrint(cell){
+    if(!cell)return
+    const map=this.items.get(cell.item.uid)?.body.userData.print?.material.map
+    if(map?.image)this.renderer.initTexture?.(map)
+  }
+  beginFan(ribbon,onChange){
+    if(this.fan||!ribbon||ribbon.cells.some(({item})=>{
+      const n=this.items.get(item.uid)
       return !n||n.glide<1||n.arrival<1
     }))return false
-    const members=new Map(),exposed=new Set()
-    for(const target of plan){
-      const id=target.cell.item.uid,node=this.items.get(id)
-      members.set(id,{...target,body:node.body,accent:axis(0)})
-      for(const uid of node.neighbours)exposed.add(uid)
-    }
     this.hot=null
-    this.fan={nodes:plan.map(t=>[t.cell.item.uid,this.items.get(t.cell.item.uid)]),members,exposed,progress:0,selected,onOpen,closing:false}
+    this.fan={ribbon,onChange,members:new Map(),nodes:[],exposed:new Set(),
+      progress:0,selected:ribbon.entryUid,closing:false}
+    this.syncFan()
     this.wake()
     return true
+  }
+  syncFan(){
+    const fan=this.fan,{ribbon:r,members,nodes,exposed}=fan
+    const offset=offsetOf(r)
+    if(offset===fan.offset)return
+    const {first,last,mixed}=windowOf(r)
+    if(first!==fan.first||last!==fan.last){
+      // Migrate only the sleeves crossing the edges. The background never
+      // contains a second image of a sleeve in the active lane.
+      for(const [id,leaf] of members){
+        if(leaf.index>=first&&leaf.index<=last)continue
+        this.models.expose(this.items.get(id),false)
+        if(this.layer?.room)this.scene.add(leaf.body)
+        members.delete(id)
+      }
+      nodes.length=0
+      exposed.clear()
+      for(let index=first;index<=last;index++){
+        const cell=r.cells[index],id=cell.item.uid,n=this.items.get(id)
+        if(!members.has(id)){
+          members.set(id,{cell,index,body:n.body,accent:axis(0)})
+          if(this.layer?.room)this.layer.scene.add(n.body)
+        }
+        nodes.push([id,n])
+        for(const uid of n.neighbours)exposed.add(uid)
+      }
+      if(first!==fan.first)this.warmPrint(r.cells[first-2])
+      if(last!==fan.last)this.warmPrint(r.cells[last+2])
+      fan.mixed=mixed
+      fan.first=first
+      fan.last=last
+    }
+    for(const leaf of members.values()){
+      leaf.mixed=fan.mixed
+      placeLeaf(r,leaf.index,leaf)
+    }
+    fan.offset=offset
+  }
+  selectFan(uid){
+    const leaf=this.fan?.members.get(uid)
+    if(!leaf||this.fan.closing)return
+    selectRibbon(this.fan.ribbon,leaf.index)
+    this.fan.selected=uid
+    this.wake()
+  }
+  stepFan(direction){
+    if(!this.fan||this.fan.closing)return
+    const r=this.fan.ribbon
+    stepRibbon(r,direction)
+    this.fan.selected=r.cells[r.index].item.uid
+    this.wake()
+  }
+  scrollFan(delta){
+    if(!this.fan||this.fan.closing)return
+    scrollRibbon(this.fan.ribbon,delta)
+    this.wake()
   }
   endFan(immediate=false){
     if(!this.fan)return
@@ -386,7 +454,10 @@ export class RoomView{
         top=Math.min(v.y,top);bottom=Math.max(v.y,bottom)
       }
     }
-    return {left,right,top,bottom}
+    const {members,selected,ribbon}=this.fan
+    const leaf=members.get(selected)
+    const x=leaf?leaf.fold+.45*ribbon.stride:(left+right)/2
+    return {left,right,top,bottom,x:clamp(x,left,right)}
   }
   highlight(id){this.hot=id;this.wake()}
   show(item,kind,at={x:0,y:0}){
@@ -526,18 +597,33 @@ export class RoomView{
     if(fan){
       const goal=fan.closing?0:1
       const elapsed=fan.lastTime==null?dt*1000:clamp(now-fan.lastTime,0,55)
-      fan.progress=this.reduce?goal:clamp(fan.progress+elapsed*(fan.closing?-1/closeMs:1/openMs),0,1)
+      const duration=fanDuration(fan.ribbon.count,fan.mixed,fan.closing)
+      fan.progress=this.reduce?goal:clamp(fan.progress+(fan.closing?-elapsed:elapsed)/duration,0,1)
       fan.lastTime=now
       if(fan.progress!==goal)moving=true
       if(!fan.progress)this.fan=null
+      // Accumulate input during the pull, but never change the set of
+      // physical models until the row is completely open.
+      if(fan.progress===1&&!fan.closing){
+        const r=fan.ribbon
+        const scrolling=advanceRibbon(r,dt,this.reduce)
+        fan.selected=r.cells[r.index].item.uid
+        this.syncFan()
+        fan.settled=fan.scrolling&&!scrolling
+        fan.scrolling=scrolling
+        if(scrolling)moving=true
+      }
     }
-    // Prepare the copy pass once during initial render, never on a hover frame.
-    if(!this.capturing&&!this.layer&&this.room&&this.items.size>=128&&this.renderer.copyFramebufferToTexture){
+    // Preallocate the copy pass for a busy cabinet. A small collection
+    // needs the pass only if a narrow viewport requires virtualisation.
+    const overflow=fan&&fan.ribbon.count<fan.ribbon.cells.length
+    if(!this.capturing&&!this.layer&&this.room&&(this.items.size>=32||overflow)&&this.renderer.copyFramebufferToTexture){
       this.layer=new FanLayer(lightScene(),this.canvas.width,this.canvas.height)
       this.layer.prepare(this.renderer)
     }
     const cache=this.layer&&this.fan&&fan.progress>.43&&!this.fore
-    if(!cache)this.layer?.restore()
+    const strip=fan?.progress===1&&overflow
+    if(!cache||this.layer.strip!==strip)this.layer?.restore()
     const frozen=this.layer?.room
     let stable=true
     for(const [id,n] of frozen?fan.nodes:this.items){
@@ -584,8 +670,10 @@ export class RoomView{
       }
       if(leaf||n.exposed)this.models.expose(n,!!leaf&&fan.progress>.43)
       const compact=!leaf&&!this.fan?.exposed.has(id)&&n.interior&&n.arrival===1&&n.glide===1&&!pull&&(!this.hot||!n.neighbours.includes(this.hot))
-      if(!n.face)for(const part of n.body.children)part.visible=!!(!compact||part.userData.spine||n.row===1&&part.userData.top)
-      if(compact||n.flight||n.interior&&fan){
+      if(leaf)visiblePaper(n.body,this.camera)
+      else if(!n.small)for(const part of n.body.children)
+        part.visible=!!(!compact||part.userData.spine||n.row===1&&part.userData.top)
+      if(compact||n.flight||n.interior&&this.fan){
         n.shadow.visible=false
         if(n.shade)n.shade.visible=false
       }
@@ -598,13 +686,13 @@ export class RoomView{
     const r=this.renderer
     r.clear()
     if(cache&&stable){
-      if(!frozen)this.layer.freeze(r,this.scene,this.camera,fan)
+      if(!frozen)this.layer.freeze(r,this.scene,this.camera,fan,strip,this.items)
       this.layer.render(r,this.camera)
     }else r.render(this.scene,this.camera)
-    if(fan?.progress===1&&fan.onOpen&&!fan.closing){
-      const notify=fan.onOpen
-      fan.onOpen=null
-      notify(this.fanBounds())
+    if(fan?.progress===1&&!fan.closing&&fan.onChange&&
+       (fan.reported!==fan.selected||fan.settled)&&fan.members.has(fan.selected)){
+      fan.reported=fan.selected
+      fan.onChange(fan.selected,this.fanBounds())
     }
     if(this.room&&!this.canvas.dataset.ready)this.canvas.dataset.ready="true"
     if(this.exit){
