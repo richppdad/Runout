@@ -344,6 +344,7 @@ export function Room({storage}){
     pending.current=null
     announce(null);setActive(null);setDraft(null);setPanel(null);setDrag(null);setDrawerTarget(null)
     if(active?.format==='LP')view.current?.closeVinyl()
+    else if(active?.format==='CD')view.current?.closeJewel()
     else view.current?.show(null)
     if(active)restore.current?.focus?.({preventScroll:true})
   }
@@ -569,6 +570,13 @@ export function Room({storage}){
         view.current?.hoverVinyl(p.x,p.y)
         return
       }
+      if(active?.format==='CD'){
+        if(!view.current||view.current.reduce)return
+        if(e.pointerType==='touch'||albumCard.current?.contains(e.target))return view.current.restJewel()
+        const p=coord(e.clientX,e.clientY)
+        view.current.hoverJewel(p.x,p.y)
+        return
+      }
       if(active){view.current?.point((e.clientX/innerWidth-.5)*1200,(.5-e.clientY/innerHeight)*690);return}
       const p=pending.current
       if(!p||e.pointerId!==p.id)return
@@ -597,6 +605,7 @@ export function Room({storage}){
     }
     function abort(){
       view.current?.restVinyl()
+      view.current?.restJewel()
       const p=pending.current
       if(p){clearTimeout(p.delay);pending.current=null;if(p.lifted)dismiss()}
     }
@@ -813,7 +822,7 @@ export function Room({storage}){
         panel==='mine'&&el(CabinetExpansion,{count,threshold,pages,page,open:expandCabinet,previous:()=>navigateMineCabinet(-1),icon}))))
   }
   function detail(){
-    return el('div',{className:'detail',onPointerLeave:()=>view.current?.restVinyl(),role:'dialog','aria-modal':true,'aria-label':a.title,onClick:e=>{if(e.target===e.currentTarget)dismiss()}},
+    return el('div',{className:'detail',onPointerLeave:()=>active.format==='CD'?view.current?.restJewel():view.current?.restVinyl(),role:'dialog','aria-modal':true,'aria-label':a.title,onClick:e=>{if(e.target===e.currentTarget)dismiss()}},
       fallback&&el('img',{className:'backup',src:cover(a),alt:a.title}),
       el('article',{className:'glass',ref:albumCard},
         el('div',{className:'albumScroll'},

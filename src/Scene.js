@@ -1,3 +1,5 @@
+import {prepareJewel,uploadPrints,poseJewel,jewelTarget,revealJewel,withdrawJewel} from './Jewel.js'
+import {jewelShadow,placeShadow,deskShade} from './JewelShadow.js'
 import {prepareVinyl,poseVinyl,vinylShadow,vinylTarget,withdrawVinyl} from './Vinyl.js'
 import * as THREE from 'three'
 import {frame,rack,desk,units,modules,shelfY,speakerContact,revision} from './Dimensions.js'
@@ -122,7 +124,7 @@ export function pose(model,item,t,tilt=0,vertical=0,turn=tilt){
       -.11+tilt*(tilt<0 ? .061 : .17),-.015*tilt)
     return
   }
-  if(model.userData.lid)model.userData.lid.rotation.y=-t*2.75
+  if(model.userData.jewel)return poseJewel(model,t,tilt,vertical)
   model.rotation.y=-.11+tilt*.28
   model.rotation.x=.055+vertical*.3
   model.rotation.z=-.019*tilt
@@ -161,10 +163,11 @@ export class RoomView{
     this.time=0
     this.reduce=matchMedia('(prefers-reduced-motion: reduce)').matches
     this.motion=matchMedia('(prefers-reduced-motion: reduce)')
-    this.onMotion=()=>{this.reduce=this.motion.matches;this.restVinyl();this.wake()}
+    this.onMotion=()=>{this.reduce=this.motion.matches;this.restVinyl();this.restJewel();this.wake()}
     this.motion.addEventListener?.('change',this.onMotion)
     this.resize=new ResizeObserver(()=>{
       this.restVinyl()
+      this.restJewel()
       this.layer?.dispose()
       this.layer=null
       const rect=canvas.getBoundingClientRect()
@@ -182,7 +185,9 @@ export class RoomView{
     this.resize.observe(canvas)
     this.wake()
     this.ready.then(()=>{
-      if(!this.disposed)prepareVinyl(this.models,this.renderer,this.ortho,this.overlay)
+      if(this.disposed)return
+      prepareVinyl(this.models,this.renderer,this.ortho,this.overlay)
+      prepareJewel(this.models,this.renderer,this.ortho,this.overlay)
     })
   }
   wake(){
@@ -262,6 +267,7 @@ export class RoomView{
       const p=tablePoint(x,along,.4)
       shadow.position.set(x,p.y,p.z)
       shadow.scale.set(w*1.24+spread*80,h*1.43+spread*80,1)
+      if(n.format==='CD')return deskShade(this.models,shadow,height,spread)
       this.models.fade(shadow,'occlusion',.99*(1-spread)**1.6)
       this.models.fade(core,'haze',.93*Math.max(0,1-height/14)**2)
       return
@@ -384,19 +390,68 @@ export class RoomView{
   }
   highlight(id){this.hot=id;this.wake()}
   show(item,kind,at={x:0,y:0}){
-    if(item&&this.exit){this.overlay.remove(this.exit.g);this.exit=null}
+    if(item&&this.exit)this.finishExit()
     if(this.fore)this.overlay.remove(this.fore.g,this.fore.cast)
     this.fore=null
     if(item){
       const spine=kind==='drag'&&item.format==='LP'&&!item.face
       const g=this.models.media({...item,face:!spine},kind==='view'||item.format==='Кассета')
-      const cast=g.userData.disc?vinylShadow(this.models,g):this.models.plane(this.overlay,this.models.print('haze',true,.92),0,0,-500,1,1)
+      if(g.userData.jewel)uploadPrints(this.models,this.renderer,catalog.get(item.id))
+      const cast=g.userData.jewel?jewelShadow(this.models,this.overlay):
+        g.userData.disc?vinylShadow(this.models,g):this.models.plane(this.overlay,this.models.print('haze',true,.92),0,0,-500,1,1)
       cast.renderOrder=-2
       this.overlay.add(g)
       this.fore={item,kind,g,cast,spine,x:axis(at.x),y:axis(at.y),target:at,t:0,tilt:axis(0),up:axis(0),turn:axis(0)}
-      if(g.userData.disc)this.fore.target={x:0,y:0}
+      if(g.userData.disc||g.userData.jewel)this.fore.target={x:0,y:0}
     }
     this.wake()
+  }
+  finishExit(){
+    this.overlay.remove(this.exit.g)
+    if(this.exit.cast)this.overlay.remove(this.exit.cast)
+    this.exit=null
+  }
+  closeJewel(){
+    const f=this.fore
+    if(!f?.g.userData.jewel||this.reduce||f.mobile||!f.t)return this.show(null)
+    this.exit={g:f.g,cast:f.cast,duration:320,fade:withdrawJewel(f)}
+    this.fore=null
+    this.wake()
+  }
+  restJewel(){
+    const f=this.fore
+    if(!f?.g.userData.jewel)return
+    f.pointer=null
+    if(f.target.x||f.target.y)this.point(0,0)
+  }
+  hoverJewel(x,y){
+    const f=this.fore
+    if(!f?.g.userData.jewel||this.reduce)return
+    if(f.t<1){f.pointer={x,y};return}
+    const target=jewelTarget(f.g,x,y)
+    if(!target)return this.restJewel()
+    this.point(target.x,target.y)
+  }
+  openJewel(f,now,dt,scale){
+    f.started??=now
+    const elapsed=this.reduce||f.t===1?650:clamp(now-f.started,0,650)
+    f.t=elapsed/650
+    if(this.reduce){
+      for(const a of [f.tilt,f.up])a.x=a.v=0
+      f.target.x=f.target.y=0
+      f.pointer=null
+    }else{
+      spring(f.tilt,f.target.x,dt,245,30,.001)
+      spring(f.up,f.target.y,dt,245,30,.001)
+    }
+    revealJewel(f,elapsed,scale,f.mobile?0:-W*.215)
+    placeShadow(f.g,f.cast)
+    if(f.pointer){
+      const target=jewelTarget(f.g,f.pointer.x,f.pointer.y)
+      f.target.x=target?.x??0
+      f.target.y=target?.y??0
+      if(f.t===1){f.pointer=null;this.wake()}
+    }
   }
   closeVinyl(){
     const f=this.fore
@@ -427,7 +482,7 @@ export class RoomView{
   point(x,y){
     const f=this.fore
     if(!f)return
-    if(f.g.userData.disc){
+    if(f.g.userData.disc||f.g.userData.jewel){
       if(this.reduce)return
       f.target.x=clamp(x,-1,1)
       f.target.y=clamp(y,-1,1)
@@ -555,8 +610,8 @@ export class RoomView{
     if(this.exit){
       const exit=this.exit
       exit.start??=now
-      const progress=this.reduce?1:clamp((now-exit.start)/235,0,1)
-      if(progress===1){this.overlay.remove(exit.g);this.exit=null}
+      const progress=this.reduce?1:clamp((now-exit.start)/(exit.duration??235),0,1)
+      if(progress===1)this.finishExit()
       else{
         exit.fade(progress)
         r.clearDepth()
@@ -574,6 +629,9 @@ export class RoomView{
       if(f.g.userData.disc){
         f.mobile=mobile
         this.reveal(f,now,dt,scale)
+      }else if(f.g.userData.jewel){
+        f.mobile=mobile
+        this.openJewel(f,now,dt,scale)
       }else{
         f.t=Math.min(1,f.t+(this.reduce?1:dt)/.68)
         const t=smooth(clamp(f.t*1.45,0,1))
@@ -605,7 +663,7 @@ export class RoomView{
   destroy(){
     this.layer?.dispose()
     if(this.fore)this.overlay.remove(this.fore.g,this.fore.cast)
-    if(this.exit)this.overlay.remove(this.exit.g)
+    if(this.exit)this.finishExit()
     this.fore=this.exit=null
     this.disposed=true
     this.motion.removeEventListener?.('change',this.onMotion)

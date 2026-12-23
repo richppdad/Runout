@@ -1,3 +1,4 @@
+import {buildJewel} from './Jewel.js'
 import {addVinyl} from './Vinyl.js'
 import {buildTape} from './Cassette.js'
 import * as THREE from 'three'
@@ -172,47 +173,6 @@ export class Workshop {
       g.userData.finish=this.plane(g,this.print('finish',true,.24),0,0,1.69,315,315)
     }
   }
-  jewel(g,a,detail){
-    const clear=this.paint(0xc2d2db,.75,.083), rim=this.paint(0xdadfe1,.56,.44)
-    const base=this.paint(0x201e1e,.22)
-    this.box(g,base,0,0,-2.7,141,124,4.8)
-    this.box(g,clear,0,0,-4.8,142,125,.8)
-    for(const s of [-1,1]){
-      this.box(g,rim,70.3*s,0,0,1.4,125,10.4)
-      this.box(g,rim,0,61.9*s,0,141,1.2,10.4)
-    }
-    this.box(g,base,-64.4,0,1.9,11.7,122,5.8)
-    for(let i=0;i<8;i++)this.box(g,this.paint(0x4d4843,.4),-69+i*1.31,0,4.86,.37,122,.24)
-    if(detail){
-      this.wheel(g,this.paint(0x807e7b,.8),5.5,0,.44,60,1.2,100)
-      this.ring(g,this.print('cd'),5.5,0,1.08,60,.12,128)
-      this.ring(g,this.paint(0xc4c1bb,.51,.27),5.5,0,1.115,60,.12,128)
-      this.ring(g,this.print('glint',true,.15),5.5,0,1.14,59,.32,128)
-      for(const r of [59,57,23,17,13,8])this.ring(g,rim,5.5,0,1.16,r,1-.5/r,96)
-      this.ring(g,this.paint(0x333333,.6),5.5,0,1.27,8,0)
-      for(let i=0;i<14;i++){
-        const mount=this.group(g,5.5,0,1.4)
-        mount.rotation.z=i*Math.PI/7
-        this.box(mount,base,0,6,.25,1.6,4,1.1)
-      }
-    }
-    const lid=this.group(g,-58.2,0,4.55)
-    this.box(lid,clear,64.4,0,.15,128.8,124,.85)
-    this.plane(lid,this.print(a.id),64,0,-.57,121,121)
-    this.plane(lid,this.print('glint',true,.4),64,0,.63,128,124)
-    this.plane(lid,this.print('glint',true,.68),64,0,-.89,128,124).rotation.y=Math.PI
-    this.plane(lid,this.print(a.id),64,0,-.68,121,121).rotation.y=Math.PI
-    for(const s of [-1,1]){
-      this.box(lid,rim,64,61*s,0,128,1,1)
-      this.box(lid,rim,64+s*63.5,0,0,1,123,1)
-      if(detail){
-        this.box(lid,rim,64,59.6*s,.26,125,.33,.63)
-        this.box(lid,rim,64+s*62,0,.26,.38,119,.63)
-      }
-      for(const x of [18,109])this.box(lid,rim,x,59*s,-.86,12,3,.7)
-    }
-    g.userData.lid=lid
-  }
   cassette(g,a,detail){buildTape(this,g,a,detail)}
   media(item,detail=false){
     const a=catalog.get(item.id),g=this.group()
@@ -229,7 +189,7 @@ export class Workshop {
         }
       }
     }
-    else if(item.format==='CD')this.jewel(g,a,detail)
+    else if(item.format==='CD')buildJewel(this,g,a,detail)
     else this.cassette(g,a,detail)
     return g
   }

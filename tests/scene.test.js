@@ -492,3 +492,97 @@ test('LP respects live reduced motion changes and portrait stage restoration',t=
   v.closeVinyl()
   assert.equal(v.overlay.children.length,0)
 })
+
+test('Jewel keeps the desk footprint, real bore, tray seating and separate label',()=>{
+  const models=kit()
+  const item=fresh(albums[4],'CD')
+  const small=models.media(item)
+  assert.equal(small.children.length,3)
+  assert.equal(small.userData.lid,undefined)
+  assert.ok(!models.cache.has('jewel:metal'))
+  const full=models.media(item,true)
+  const {disc,lid,hub,inside}=full.userData.jewel
+  assert.ok(disc.position.x===hub.position.x)
+  assert.ok(full.userData.disc===undefined)
+  const [front,back]=disc.children
+  assert.notEqual(front.material,back.material)
+  assert.equal(inside.parent,lid)
+  assert.notEqual(inside.material.map,models.texture(item.id))
+  assert.equal(disc.position.z+front.position.z,.8)
+  const box=bounds(full)
+  assert.ok(box.min.z>=-5.201&&box.max.z<=5.201)
+  const ray=x=>new THREE.Raycaster(new THREE.Vector3(disc.position.x+x,0,10),new THREE.Vector3(0,0,-1))
+  assert.equal(ray(0).intersectObject(disc).length,0)
+  assert.ok(ray(30).intersectObject(disc).length>0)
+  assert.ok(ray(4).intersectObject(hub).length>0)
+  const cached=models.cache.size
+  const repeat=models.media(item,true).userData.jewel
+  assert.equal(repeat.disc.children[0].material,front.material)
+  assert.equal(models.cache.size,cached)
+  const other=models.media(fresh(albums[7],'CD'),true).userData.jewel
+  assert.notEqual(other.disc.children[0].material,front.material)
+  assert.equal(other.disc.children[1].material,back.material)
+  models.dispose()
+})
+
+test('Jewel lifts closed, unfolds on a fixed pivot, projects both halves and comes to rest',t=>{
+  const {v}=inspector(t)
+  v.show(fresh(albums[1],'CD'),'view',{x:480,y:-300})
+  const {g,cast}=v.fore
+  const {lid,disc}=g.userData.jewel
+  const pivot=lid.position.clone(),seat=disc.position.clone()
+  let angle=0
+  for(const time of [0,84,170,285,368,405,521,650]){
+    v.draw(time)
+    assert.ok(lid.position.equals(pivot)&&disc.position.equals(seat))
+    assert.ok(-lid.rotation.y>=angle)
+    angle=-lid.rotation.y
+    if(time<=170)assert.equal(angle,0)
+    assert.ok(cast.material.uniforms.leaf.value.elements.every(Number.isFinite))
+  }
+  assert.ok(Math.abs(angle-161*Math.PI/180)<1e-6)
+  const neutral=g.rotation.clone()
+  let wakes=0
+  v.wake=()=>wakes++
+  for(const [dx,dy] of [[-148,0],[60,0],[5,52],[5,-52]]){
+    v.hoverJewel(g.position.x+dx*g.scale.x,dy*g.scale.x)
+    for(let i=0;i<70;i++)v.draw(v.time+16)
+    assert.ok(Math.abs(g.rotation.x)<.14&&Math.abs(g.rotation.y)<.175)
+    if(dx!==5)assert.equal(Math.sign(g.rotation.y-neutral.y),Math.sign(dx))
+    if(dy)assert.equal(Math.sign(g.rotation.x-neutral.x),Math.sign(dy))
+    assert.ok(disc.position.equals(seat))
+  }
+  v.hoverJewel(900,700)
+  for(let i=0;i<90;i++)v.draw(v.time+16)
+  assert.ok(g.rotation.equals(neutral))
+  wakes=0;v.draw(v.time+16)
+  assert.equal(wakes,0)
+})
+
+test('Jewel exit can be interrupted, changed to tape, or completed without stale shadows',t=>{
+  const {v}=inspector(t)
+  const item=fresh(albums[4],'CD')
+  v.show(item,'view')
+  v.draw(0);v.draw(390)
+  const {g,cast}=v.fore
+  const angle=g.userData.lid.rotation.y
+  v.closeJewel()
+  v.show(null)
+  v.draw(400);v.draw(530)
+  assert.ok(g.userData.lid.rotation.y>angle&&g.userData.lid.rotation.y<0)
+  v.show(fresh(albums[3],'Кассета'),'view')
+  assert.equal(g.parent,null)
+  assert.equal(cast.parent,null)
+  assert.equal(v.overlay.children.length,2)
+  v.show(item,'view');v.draw(550);v.draw(1200)
+  v.closeJewel();v.draw(1210);v.draw(1530)
+  assert.equal(v.overlay.children.length,0)
+  assert.equal(v.exit,null)
+  v.reduce=true
+  v.show(item,'view');v.draw(1800)
+  assert.equal(v.fore.t,1)
+  v.hoverJewel(v.fore.g.position.x,20)
+  assert.equal(v.fore.target.x,0)
+  v.closeJewel()
+  assert.equal(v.overlay.children.length,0)
+})
