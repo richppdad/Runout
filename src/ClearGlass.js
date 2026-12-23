@@ -98,16 +98,27 @@ function attachLens(node){
 
 const clamp=value=>Math.max(0,Math.min(100,value))
 export function attachFollow(node){
+  return trackFollow(node,false)
+}
+
+// The inspector shares the pointer tracker but never installs a glass lens.
+export function attachMatteFollow(node){
+  return trackFollow(node,true)
+}
+
+function trackFollow(node,matte){
   const fine=window.matchMedia('(hover:hover) and (pointer:fine)')
   const reduced=window.matchMedia('(prefers-reduced-motion:reduce)')
-  let x,y,tx,ty,frame=0,previous=0
+  const prefix=matte?'--matte-':'--lg-',unit=matte?'px':'%',inertia=matte?80:48
+  let x,y,tx,ty,alpha,frame=0,previous=0
   function write(){
-    node.style.setProperty('--lg-x',x.toFixed(2)+'%')
-    node.style.setProperty('--lg-y',y.toFixed(2)+'%')
+    node.style.setProperty(prefix+'x',x.toFixed(2)+unit)
+    node.style.setProperty(prefix+'y',y.toFixed(2)+unit)
+    if(matte)node.style.setProperty('--matte-alpha',alpha)
   }
   function tick(time){
     const dt=previous?Math.min(Math.max(time-previous,1),45):16
-    const mix=1-Math.exp(-dt/48)
+    const mix=1-Math.exp(-dt/inertia)
     x+=(tx-x)*mix
     y+=(ty-y)*mix
     if(Math.abs(tx-x)<.15)x=tx
@@ -120,29 +131,44 @@ export function attachFollow(node){
     if(!fine.matches||reduced.matches||event.pointerType==='touch')return
     const rect=node.getBoundingClientRect()
     if(!rect.width||!rect.height)return
-    tx=clamp(100*(event.clientX-rect.left)/rect.width)
-    ty=clamp(100*(event.clientY-rect.top)/rect.height)
+    const oldAlpha=alpha
+    const dx=event.clientX-rect.left,dy=event.clientY-rect.top
+    if(matte){
+      tx=Math.max(0,Math.min(rect.width,dx))
+      ty=Math.max(0,Math.min(rect.height,dy))
+      // Once the 140 × 100 px highlight misses the ring, stop tracking its position.
+      const distance=Math.min(tx/70,(rect.width-tx)/70,ty/50,(rect.height-ty)/50)
+      if(distance>=1)return leave()
+      alpha=smooth(1-distance).toFixed(3)
+    }else{
+      tx=clamp(100*dx/rect.width)
+      ty=clamp(100*dy/rect.height)
+    }
     if(x===undefined){x=tx;y=ty;write()}
-    else if(!frame&&(x!==tx||y!==ty)){previous=0;frame=requestAnimationFrame(tick)}
+    else if(!frame&&(x!==tx||y!==ty||alpha!==oldAlpha)){previous=0;frame=requestAnimationFrame(tick)}
   }
   function leave(){
     if(frame)cancelAnimationFrame(frame)
     frame=0
+    if(matte&&x!==undefined)node.style.setProperty('--matte-alpha','0')
     x=undefined // Keep the last CSS position while the reflection fades.
   }
   function reset(){
     leave()
-    node.style.removeProperty('--lg-x')
-    node.style.removeProperty('--lg-y')
+    node.style.removeProperty(prefix+'x')
+    node.style.removeProperty(prefix+'y')
+    if(matte)node.style.removeProperty('--matte-alpha')
   }
   node.addEventListener('pointerenter',move,{passive:true})
   node.addEventListener('pointermove',move,{passive:true})
   node.addEventListener('pointerleave',leave)
+  if(matte)node.addEventListener('pointercancel',leave)
   for(const query of [fine,reduced])query.addEventListener?.('change',reset)
   return ()=>{
     node.removeEventListener('pointerenter',move)
     node.removeEventListener('pointermove',move)
     node.removeEventListener('pointerleave',leave)
+    if(matte)node.removeEventListener('pointercancel',leave)
     for(const query of [fine,reduced])query.removeEventListener?.('change',reset)
     reset()
   }

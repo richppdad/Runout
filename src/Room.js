@@ -1,6 +1,6 @@
 import React from 'react'
 import {SearchFilter,useSearchLayout} from './SearchMenu.js'
-import {useClearGlass} from './ClearGlass.js'
+import {attachMatteFollow,useClearGlass} from './ClearGlass.js'
 import {albums} from './albums.js'
 import {rack,shelfY} from './Dimensions.js'
 import {sizes,headroom,width,createCollection,dailyLimit,noteLimit,words,catalog,clamp,cover,formats,fresh,insertion,copyPlan,layout,load,locate,matches,pageCount,localDay,span,used,pageOf,smallRow,footprint,deskSize,goal,cabinetLabel} from './collection.js'
@@ -148,8 +148,9 @@ function Remove({last,confirm}){
     return ()=>clearTimeout(timer)
   },[deadline])
   const text=deadline?'Удалить альбом полностью?':last?'Удалить из коллекции':'Удалить экземпляр'
-  return el('button',{className:'secondary remove','aria-label':text,title:text,
-    onClick:()=>!last||Date.now()<deadline?confirm():arm(Date.now()+3000)},deadline?text:icon('trash',18))
+  return el('button',{className:'remove','aria-label':text,title:text,'data-confirm':!!deadline,
+    onClick:()=>!last||Date.now()<deadline?confirm():arm(Date.now()+3000)},
+    !deadline&&icon('trash',17),deadline?text:'Удалить')
 }
 
 // A dense run of 3 mm spines is one focusable control. Pick the nearest
@@ -211,6 +212,7 @@ export function Room({storage}){
   const [mineOpen,setMineOpen]=useState(null),[drawerTarget,setDrawerTarget]=useState(null)
   const [minePage,setMinePage]=useState(null),[mineSort,setMineSort]=useState('position')
   const drawerFocus=useRef(null)
+  const albumCard=useRef()
   const triggerGlass=useClearGlass(true),searchGlass=useClearGlass(),resultsGlass=useClearGlass()
   const fan=useRef(),peek=useRef(),[note,setNote]=useState(null)
   const [slice,setSlice]=useState(40)
@@ -524,6 +526,7 @@ export function Room({storage}){
   },[state.geometry,drag?.plan,page,moving,active?.uid,fallback])
   useLayoutEffect(()=>{
     if(active)closeButton.current?.focus({preventScroll:true})
+    if(albumCard.current)return attachMatteFollow(albumCard.current)
   },[!!active])
   useLayoutEffect(()=>{if(panel)input.current?.focus()},[panel])
   useLayoutEffect(()=>{
@@ -803,7 +806,8 @@ export function Room({storage}){
   function detail(){
     return el('div',{className:'detail',role:'dialog','aria-modal':true,'aria-label':a.title,onClick:e=>{if(e.target===e.currentTarget)dismiss()}},
       fallback&&el('img',{className:'backup',src:cover(a),alt:a.title}),
-      el('article',{className:'glass'},
+      el('article',{className:'glass',ref:albumCard},
+        el('div',{className:'albumScroll'},
         el('button',{className:'close round',onClick:dismiss,ref:closeButton,'aria-label':'Закрыть'},icon('close')),
         el('h1',null,a.title),el('p',null,a.artist),
         el('div',{className:'metadata'},a.year+'  ·  '+a.genre),
@@ -822,7 +826,7 @@ export function Room({storage}){
         el('div',{className:'actions'},
           el('button',{className:'secondary',onClick:()=>choose(active)},icon('move',17),current?'Переместить':'Выбрать место'),
           current&&el(Remove,{key:active.uid+':'+locations.get(active.id).length,last:locations.get(active.id).length===1,
-            confirm:()=>commit({type:'remove',item:active,expectedLast:locations.get(active.id).length===1})}))))
+            confirm:()=>commit({type:'remove',item:active,expectedLast:locations.get(active.id).length===1})})))))
   }
   return el('div',{className:'room'+(fallback?' fallback':'')+(moving?' moving':'')+(active?' inspecting':'')+(panel?' searching':'')},
     el('svg',{className:'optics',width:0,height:0,'aria-hidden':true},
