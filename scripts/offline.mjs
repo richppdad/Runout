@@ -35,6 +35,6 @@ const entry='<script type="module" src="/src/main.js"></script>'
 if(template.split(entry).length!==2||!app.includes('__RUNOUT_ASSETS__'))throw Error('Missing entry or asset resolver')
 const html=template.replace('</head>',()=>'<style>'+css+'</style></head>').replace(entry,()=>js)
   .replace('</body>',()=>'<template id="licenses">'+notices.replaceAll('&','&amp;').replaceAll('<','&lt;')+'</template></body>')
-const outputFile=process.argv[2]||'Runout-Beta-1.6.6.html'
+const outputFile=process.argv[2]||'Runout-Beta-1.6.7.html'
 writeFileSync(outputFile,html)
 console.log(outputFile+' · '+Object.keys(assets).length+' embedded covers and materials')
