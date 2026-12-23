@@ -1,4 +1,4 @@
-import {poseVinyl,vinylShadow} from './Vinyl.js'
+import {prepareVinyl,poseVinyl,vinylShadow,vinylTarget,withdrawVinyl} from './Vinyl.js'
 import * as THREE from 'three'
 import {frame,rack,desk,units,modules,shelfY,speakerContact,revision} from './Dimensions.js'
 import {environment,release} from './Environment.js'
@@ -115,7 +115,13 @@ const mix=(a,b,t)=>a+(b-a)*t
 const smooth=t=>t*t*(3-2*t)
 
 export function pose(model,item,t,tilt=0,vertical=0,turn=tilt){
-  if(model.userData.disc)poseVinyl(model.userData.disc,t,tilt,vertical,turn)
+  if(model.userData.disc){
+    poseVinyl(model.userData.disc,t,turn)
+    // Less travel on the side already facing away from the viewer.
+    model.rotation.set(.055+vertical*(vertical>0 ? .075 : .13),
+      -.11+tilt*(tilt<0 ? .061 : .17),-.015*tilt)
+    return
+  }
   if(model.userData.lid)model.userData.lid.rotation.y=-t*2.75
   model.rotation.y=-.11+tilt*.28
   model.rotation.x=.055+vertical*.3
@@ -155,9 +161,10 @@ export class RoomView{
     this.time=0
     this.reduce=matchMedia('(prefers-reduced-motion: reduce)').matches
     this.motion=matchMedia('(prefers-reduced-motion: reduce)')
-    this.onMotion=()=>{this.reduce=this.motion.matches;this.wake()}
+    this.onMotion=()=>{this.reduce=this.motion.matches;this.restVinyl();this.wake()}
     this.motion.addEventListener?.('change',this.onMotion)
     this.resize=new ResizeObserver(()=>{
+      this.restVinyl()
       this.layer?.dispose()
       this.layer=null
       const rect=canvas.getBoundingClientRect()
@@ -174,6 +181,9 @@ export class RoomView{
     })
     this.resize.observe(canvas)
     this.wake()
+    this.ready.then(()=>{
+      if(!this.disposed)prepareVinyl(this.models,this.renderer,this.ortho,this.overlay)
+    })
   }
   wake(){
     if(!this.frame&&!this.disposed)this.frame=requestAnimationFrame(t=>this.draw(t))
@@ -374,6 +384,7 @@ export class RoomView{
   }
   highlight(id){this.hot=id;this.wake()}
   show(item,kind,at={x:0,y:0}){
+    if(item&&this.exit){this.overlay.remove(this.exit.g);this.exit=null}
     if(this.fore)this.overlay.remove(this.fore.g,this.fore.cast)
     this.fore=null
     if(item){
@@ -383,11 +394,73 @@ export class RoomView{
       cast.renderOrder=-2
       this.overlay.add(g)
       this.fore={item,kind,g,cast,spine,x:axis(at.x),y:axis(at.y),target:at,t:0,tilt:axis(0),up:axis(0),turn:axis(0)}
+      if(g.userData.disc)this.fore.target={x:0,y:0}
     }
     this.wake()
   }
+  closeVinyl(){
+    const f=this.fore
+    // Portrait immediately restores a differently sized and scrolled stage.
+    if(!f?.g.userData.disc||this.reduce||!f.t||f.mobile)return this.show(null)
+    this.exit={g:f.g,fade:withdrawVinyl(this.models,f.g)}
+    this.fore=null
+    this.wake()
+  }
+  restVinyl(){
+    const f=this.fore
+    if(!f?.g.userData.disc)return
+    f.pointer=null
+    if(f.target.x||f.target.y)this.point(0,0)
+  }
+  hoverVinyl(x,y){
+    const f=this.fore
+    if(!f?.g.userData.disc||this.reduce)return
+    if(f.t<1){
+      // Re-project a stationary cursor while the outline moves past it.
+      f.pointer={x,y}
+      return
+    }
+    const target=vinylTarget(f.g,x,y)
+    if(!target)return this.restVinyl()
+    this.point(target.x,target.y)
+  }
   point(x,y){
-    if(this.fore){this.fore.target={x,y};this.wake()}
+    const f=this.fore
+    if(!f)return
+    if(f.g.userData.disc){
+      if(this.reduce)return
+      f.target.x=clamp(x,-1,1)
+      f.target.y=clamp(y,-1,1)
+    }else f.target={x,y}
+    this.wake()
+  }
+  reveal(f,now,dt,scale){
+    // Follow elapsed time even on slow devices. Use the spring only for
+    // hand motion so the extraction always finishes without a bounce.
+    f.started??=now
+    if(this.reduce){
+      for(const a of [f.tilt,f.up,f.turn])a.x=a.v=0
+      f.target.x=f.target.y=0
+      f.pointer=null
+    }
+    const elapsed=this.reduce||f.t===1?660:clamp(now-f.started,0,660)
+    f.t=elapsed/660
+    const lift=smooth(Math.min(1,elapsed/302))
+    const u=clamp((elapsed-160)/500,0,1)
+    const open=1-(1-u)**3*(1+3*u)
+    const cx=f.mobile?0:-W*.215
+    f.g.scale.setScalar(scale*(.38+.62*lift))
+    f.g.position.set(mix(f.x.x,cx,lift)-82*open*scale,mix(f.y.x,0,lift),0)
+    if(f.pointer){
+      const hit=vinylTarget(f.g,f.pointer.x,f.pointer.y)
+      f.target.x=hit?.x??0
+      f.target.y=hit?.y??0
+      if(f.t===1)f.pointer=null
+    }
+    const tilt=this.reduce?0:spring(f.tilt,f.target.x,dt,290,32,.001)
+    const up=this.reduce?0:spring(f.up,f.target.y,dt,290,32,.001)
+    const turn=this.reduce?0:spring(f.turn,-tilt+.2*up,dt,185,26,.001)
+    pose(f.g,f.item,open,tilt,up,turn)
   }
   draw(now){
     this.frame=null
@@ -479,33 +552,43 @@ export class RoomView{
       notify(this.fanBounds())
     }
     if(this.room&&!this.canvas.dataset.ready)this.canvas.dataset.ready="true"
+    if(this.exit){
+      const exit=this.exit
+      exit.start??=now
+      const progress=this.reduce?1:clamp((now-exit.start)/235,0,1)
+      if(progress===1){this.overlay.remove(exit.g);this.exit=null}
+      else{
+        exit.fade(progress)
+        r.clearDepth()
+        r.render(this.overlay,this.ortho)
+        moving=true
+      }
+    }
     const f=this.fore
     if(f){
       const view=f.kind==='view', [w,h]=sizes[f.item.format]
-      const dt2=this.reduce?1:dt
-      const vinyl=!!f.g.userData.disc
-      f.t=Math.min(1,f.t+dt2/(vinyl ? .86 : .68))
-      const t=smooth(clamp(f.t*(vinyl?1.84:1.45),0,1))
       const mobile=matchMedia('(max-width:760px),(max-aspect-ratio:1/1)').matches&&!matchMedia('(max-height:500px) and (orientation:landscape)').matches
-      const tx=view?(mobile?0:-W*.215):f.target.x,ty=view?0:f.target.y
-      const x=this.reduce?tx:spring(f.x,tx,dt,view?158:330,view?22:30)
-      const y=this.reduce?ty:spring(f.y,ty,dt,view?158:330,view?22:30)
-      const tilt=this.reduce?0:spring(f.tilt,view?clamp(f.target.x/900,-.85,.85):clamp(-f.x.v/3800,-.38,.38),dt,228,24,vinyl ? .001 : .022)
-      const up=this.reduce?0:spring(f.up,view?clamp(-f.target.y/800,-.6,.6):clamp(f.y.v/4000,-.25,.25),dt,228,24,vinyl ? .001 : .022)
       const lp=f.item.format==='LP',cd=f.item.format==='CD'
       const scale=view?Math.min((mobile?892:805)/h,(mobile?1940:1250)/w/(lp?1.58:cd?2:1.1)):
         f.spine?1.1:Math.min(348/w,305/h)
-      const delay=vinyl ? .21 : .28
-      const open=view?smooth(clamp((f.t-delay)/(1-delay),0,1)):0
-      f.g.scale.setScalar(scale*(.38+t*.62))
-      f.g.position.set(x+(lp?-82:cd?55:0)*scale*open,y,0)
-      // Roll settles slightly after the hand tilts the sleeve.
-      const turn=vinyl&&!this.reduce?spring(f.turn,-tilt+.26*up,dt,127,18,.001):0
-      pose(f.g,f.item,open,tilt,up,turn)
-      if(f.spine){
-        f.g.rotation.set(0,-Math.PI/2+.094+tilt*.055,.054+tilt*.07,'ZXY')
-      }else if(!view)f.g.rotation.z+=tilt*.27
-      if(!vinyl){
+      if(f.g.userData.disc){
+        f.mobile=mobile
+        this.reveal(f,now,dt,scale)
+      }else{
+        f.t=Math.min(1,f.t+(this.reduce?1:dt)/.68)
+        const t=smooth(clamp(f.t*1.45,0,1))
+        const tx=view?(mobile?0:-W*.215):f.target.x,ty=view?0:f.target.y
+        const x=this.reduce?tx:spring(f.x,tx,dt,view?158:330,view?22:30)
+        const y=this.reduce?ty:spring(f.y,ty,dt,view?158:330,view?22:30)
+        const tilt=this.reduce?0:spring(f.tilt,view?clamp(f.target.x/900,-.85,.85):clamp(-f.x.v/3800,-.38,.38),dt,228,24,.022)
+        const up=this.reduce?0:spring(f.up,view?clamp(-f.target.y/800,-.6,.6):clamp(f.y.v/4000,-.25,.25),dt,228,24,.022)
+        const open=view?smooth(clamp((f.t-.28)/.72,0,1)):0
+        f.g.scale.setScalar(scale*(.38+t*.62))
+        f.g.position.set(x+(lp?-82:cd?55:0)*scale*open,y,0)
+        pose(f.g,f.item,open,tilt,up,0)
+        if(f.spine){
+          f.g.rotation.set(0,-Math.PI/2+.094+tilt*.055,.054+tilt*.07,'ZXY')
+        }else if(!view)f.g.rotation.z+=tilt*.27
         const spread=f.g.scale.x
         const width=f.spine?42:w*(view&&cd?2.1:1.16)
         f.cast.scale.set(spread*width*1.24,spread*h*1.36,1)
@@ -521,6 +604,9 @@ export class RoomView{
   }
   destroy(){
     this.layer?.dispose()
+    if(this.fore)this.overlay.remove(this.fore.g,this.fore.cast)
+    if(this.exit)this.overlay.remove(this.exit.g)
+    this.fore=this.exit=null
     this.disposed=true
     this.motion.removeEventListener?.('change',this.onMotion)
     this.resize.disconnect()

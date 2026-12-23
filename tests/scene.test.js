@@ -1,3 +1,4 @@
+import {prepareVinyl,vinylTarget} from '../src/Vinyl.js'
 import {rack} from '../src/Dimensions.js'
 import {planFan} from '../src/Fan.js'
 import {sample} from './fixtures.js'
@@ -311,14 +312,19 @@ test('drag across cabinets detaches the old footprint and waits for touchdown',(
   assert.equal(disposed,1)
 })
 
-test('LP inspection keeps one moving silhouette and settles after a cursor sweep',t=>{
+function inspector(t,mobile=false){
   const v=shadowView(),lp=fresh(albums[1],'LP')
   v.overlay=new THREE.Scene()
   v.renderer.clearDepth=()=>{}
   const original=globalThis.matchMedia
-  globalThis.matchMedia=()=>({matches:false})
+  globalThis.matchMedia=q=>({matches:mobile&&q.includes('max-width')})
   t.after(()=>{v.models.dispose();if(original)globalThis.matchMedia=original;else delete globalThis.matchMedia})
   v.show(lp,'view')
+  return {v,lp}
+}
+
+test('LP inspection keeps one moving silhouette and settles after a cursor sweep',t=>{
+  const {v,lp}=inspector(t)
   const {g,cast,turn}=v.fore,{disc}=g.userData
   assert.equal(cast.parent,g)
   const ray=x=>new THREE.Raycaster(new THREE.Vector3(x,0,5),new THREE.Vector3(0,0,-1)).intersectObject(disc)
@@ -332,11 +338,14 @@ test('LP inspection keeps one moving silhouette and settles after a cursor sweep
     assert.equal(disc.material.uniforms.pose.value.x,disc.position.x)
   }
   assert.equal(disc.position.x,169)
-  v.point(530,180)
+  v.hoverVinyl(g.position.x+690,58)
   v.draw(1216)
   const first=disc.rotation.z
   for(let time=1232;time<3200;time+=16)v.draw(time)
-  assert.ok(Math.abs(disc.rotation.z)>Math.abs(first)+.1)
+  assert.ok(Math.abs(disc.rotation.z)>Math.abs(first)+.02)
+  assert.ok(Math.abs(disc.rotation.z)<.055)
+  assert.ok(Math.abs(g.rotation.y)<.175)
+  assert.ok(Math.abs(g.rotation.z)<Math.PI/180)
   assert.equal(turn.v,0)
   v.show(null)
   assert.equal(v.overlay.children.length,0)
@@ -349,4 +358,137 @@ test('LP inspection keeps one moving silhouette and settles after a cursor sweep
   assert.equal(v.fore.g.userData.disc.geometry,disc.geometry)
   v.show(lp,'drag')
   assert.equal(v.fore.g.userData.disc,undefined)
+})
+
+test('LP profile is closed, has planar UVs and keeps the original triangle budget',()=>{
+  const m=kit(),item=fresh(albums[0],'LP')
+  let programs=0
+  const renderer={compile(proxy){programs++;assert.equal(proxy.children.length,2)}}
+  prepareVinyl(m,renderer)
+  prepareVinyl(m,renderer)
+  assert.equal(programs,1)
+  const a=m.media(item,true),b=m.media(fresh(albums[1],'LP'),true)
+  const d=a.userData.disc,next=b.userData.disc
+  assert.equal(d.geometry,next.geometry)
+  assert.equal(d.material,next.material)
+  assert.ok(d.geometry.index.count/3<=5376)
+  const {position,normal,uv}=d.geometry.attributes
+  let inner=Infinity,outer=0
+  for(let i=0;i<position.count;i++){
+    const x=position.getX(i),y=position.getY(i),r=Math.hypot(x,y)
+    inner=Math.min(inner,r);outer=Math.max(outer,r)
+    assert.ok(Math.abs(uv.getX(i)-.5-x/304)<1e-6)
+    assert.ok(Math.abs(uv.getY(i)-.5-y/304)<1e-6)
+    assert.ok(Math.abs(Math.hypot(normal.getX(i),normal.getY(i),normal.getZ(i))-1)<1e-5)
+    if(Math.abs(r-52)<.001)assert.ok(normal.getZ(i)>.999)
+  }
+  assert.ok(Math.abs(inner-3.6)<.001&&Math.abs(outer-152)<.001)
+  assert.equal(a.children.find(n=>n.userData.spine).position.x,-157.5)
+  assert.equal(m.media(item).children.find(n=>n.userData.spine).position.x,157.5)
+  const u=d.material.uniforms
+  d.onBeforeRender()
+  assert.equal(u.artwork.value,m.texture(item.id))
+  next.onBeforeRender()
+  assert.equal(u.artwork.value,m.texture(albums[1].id))
+  assert.ok(u.grooveMap.value.generateMipmaps)
+  assert.equal(u.grooveMap.value.image.data.byteLength,8192)
+  m.dispose()
+})
+
+test('LP slides only after the sleeve, finishes on time and never overshoots',t=>{
+  const {v}=inspector(t)
+  const {g}=v.fore,{disc}=g.userData
+  let prev=0
+  for(const ms of [0,53,160,238,310,351,450,540,605,660]){
+    v.draw(ms)
+    if(ms<=160)assert.equal(disc.position.x,0)
+    else assert.ok(disc.position.x>prev)
+    if(ms===351)assert.ok(disc.position.x>65&&disc.position.x<111)
+    if(ms===540)assert.ok(disc.position.x>155&&disc.position.x<169)
+    assert.ok(disc.position.x<=169&&Math.abs(disc.rotation.z)<.07)
+    prev=disc.position.x
+  }
+  assert.equal(prev,169)
+  assert.equal(disc.rotation.z,0)
+  v.wake=()=>assert.fail('Unexpected idle redraw')
+  v.draw(676)
+})
+
+test('LP tilt follows the projected arc, ignores its empty corners and returns to rest',t=>{
+  const {v}=inspector(t)
+  v.draw(0);v.draw(660)
+  const {g}=v.fore
+  g.rotation.set(.105,-.15,.013)
+  g.updateMatrix()
+  const projected=(x,y)=>new THREE.Vector3(x,y,0).applyMatrix4(g.matrix)
+  const hit=(x,y)=>{const p=projected(x,y);return vinylTarget(g,p.x,p.y)}
+  assert.equal(hit(306,110),null)
+  assert.equal(hit(169,0),null)
+  assert.ok(hit(-151,141).x<-.94&&hit(-151,141).y<-.85)
+  assert.ok(hit(311,0).x>.94)
+  const p=projected(311,0)
+  v.hoverVinyl(p.x,p.y)
+  for(let time=676;time<=1030;time+=16)v.draw(time)
+  assert.ok(g.rotation.y>0)
+  v.restVinyl()
+  v.draw(1046)
+  assert.ok(g.rotation.y>-.10)
+  for(let time=1062;time<=2200;time+=16)v.draw(time)
+  assert.equal(g.rotation.y,-.11)
+  assert.equal(g.rotation.x,.055)
+  assert.equal(Math.abs(g.rotation.z),0)
+  v.wake=()=>assert.fail('No loop over the background')
+  v.hoverVinyl(1500,500);v.draw(2230)
+})
+
+test('LP dismissal is interruptible, clears its shadow and reuses resources',t=>{
+  const {v,lp}=inspector(t)
+  v.draw(0);v.draw(660)
+  const {g}=v.fore,{front,disc}=g.userData
+  const shared=front.material
+  v.closeVinyl()
+  v.show(null)
+  v.draw(680);v.draw(796)
+  assert.ok(front.material.opacity>.45&&front.material.opacity<.55)
+  assert.equal(shared.opacity,1)
+  assert.ok(disc.position.x<169)
+  const other=fresh(albums[2],'LP')
+  v.show(other,'view')
+  assert.equal(g.parent,null)
+  assert.equal(v.exit,null)
+  v.draw(820);v.draw(1630)
+  v.fore.g.userData.disc.onBeforeRender()
+  assert.equal(disc.material.uniforms.alpha.value,1)
+  v.show(fresh(albums[1],'CD'),'view')
+  assert.equal(v.overlay.children.length,2)
+  v.show(null)
+  let count
+  for(let i=0;i<24;i++){
+    v.show(lp,'view')
+    const start=2000+i*600
+    v.draw(start);v.draw(start+288)
+    v.closeVinyl()
+    v.draw(start+300);v.draw(start+536)
+    assert.equal(v.overlay.children.length,0)
+    assert.equal(v.fore,null)
+    assert.equal(v.exit,null)
+    count??=v.models.cache.size
+    assert.equal(v.models.cache.size,count)
+  }
+})
+
+test('LP respects live reduced motion changes and portrait stage restoration',t=>{
+  const {v}=inspector(t,true)
+  const {g}=v.fore
+  v.draw(0);v.draw(186);v.hoverVinyl(0,0)
+  v.reduce=true
+  v.draw(204)
+  assert.equal(g.userData.disc.position.x,169)
+  v.hoverVinyl(320,100)
+  v.reduce=false
+  v.draw(220)
+  assert.equal(g.userData.disc.position.x,169)
+  assert.equal(g.rotation.y,-.11)
+  v.closeVinyl()
+  assert.equal(v.overlay.children.length,0)
 })

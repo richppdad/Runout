@@ -158,14 +158,19 @@ export class Workshop {
     }
     const offset=detail?1.58:1.5
     const print=this.print(a.id,true)
-    this.plane(g,print,0,0,offset,315,315)
+    const front=this.plane(g,print,0,0,offset,315,315)
     const reverse=this.plane(g,print,0,0,-offset,315,315)
     reverse.rotation.y=Math.PI
     if(!detail)g.userData.print=reverse
-    const spine=this.plane(g,edge,157.5,0,0,3,315)
-    spine.rotation.y=Math.PI/2
+    // The open view needs an unobstructed mouth at +X.
+    const foldSide=detail?-1:1
+    const spine=this.plane(g,edge,foldSide*157.5,0,0,3,315)
+    spine.rotation.y=foldSide*Math.PI/2
     spine.userData.spine=true
-    if(detail)this.plane(g,this.print('finish',true,.24),0,0,1.69,315,315)
+    if(detail){
+      g.userData.front=front
+      g.userData.finish=this.plane(g,this.print('finish',true,.24),0,0,1.69,315,315)
+    }
   }
   jewel(g,a,detail){
     const clear=this.paint(0xc2d2db,.75,.083), rim=this.paint(0xdadfe1,.56,.44)
