@@ -136,8 +136,8 @@ function trackFollow(node,matte){
     if(matte){
       tx=Math.max(0,Math.min(rect.width,dx))
       ty=Math.max(0,Math.min(rect.height,dy))
-      // Once the 140 × 100 px highlight misses the ring, stop tracking its position.
-      const distance=Math.min(tx/70,(rect.width-tx)/70,ty/50,(rect.height-ty)/50)
+      // Once the 200 × 152 px highlight misses the ring, stop tracking its position.
+      const distance=Math.min(tx/100,(rect.width-tx)/100,ty/76,(rect.height-ty)/76)
       if(distance>=1)return leave()
       alpha=smooth(1-distance).toFixed(3)
     }else{

@@ -33,7 +33,7 @@ test('matte tracking uses the current card bounds and fades only near the four e
   const {rect,frames,style,send}=inspector(t)
   send('pointerenter',210,220)
   assert.equal(style.size,0)
-  for(const [x,y] of [[35,210],[385,210],[200,25],[200,455]]){
+  for(const [x,y] of [[50,210],[370,210],[200,38],[200,442]]){
     send('pointermove',x,y)
     assert.equal(style.get('--matte-x'),x.toFixed(2)+'px')
     assert.equal(style.get('--matte-y'),y.toFixed(2)+'px')

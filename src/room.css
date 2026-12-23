@@ -165,17 +165,17 @@ article.glass{width:clamp(310px,min(35vw,var(--lim) * .39),420px);margin-right:m
  display:flex;flex-direction:column;overflow:hidden;border:0;padding:1px;box-shadow:0 12px 28px -8px #08040387
 }
 .detail article.glass::before,.detail article.glass::after{
- z-index:1;padding:1px;
+ z-index:1;padding:1.5px;
  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
  -webkit-mask-composite:xor;
  mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
  mask-composite:exclude
 }
-.detail article.glass::before{background:rgba(255,246,232,.35)}
+.detail article.glass::before{background:rgba(255,246,232,.39)}
 .detail article.glass::after{
  opacity:var(--matte-alpha,0);transition:opacity 220ms ease;
- background:radial-gradient(ellipse 70px 50px at var(--matte-x,50%) var(--matte-y,50%),
-  rgba(255,245,228,.48),rgba(255,245,228,.21) 40%,transparent 100%)
+ background:radial-gradient(ellipse 100px 76px at var(--matte-x,50%) var(--matte-y,50%),
+  rgba(255,248,232,.87),rgba(255,245,228,.48) 42%,transparent 100%)
 }
 article h1{padding-right:30px;font:400 clamp(23px,2.55vw,44px)/1.1 var(--serif);letter-spacing:-.04em;margin:0 0 8px;overflow-wrap:anywhere}
 article p{font-size:clamp(17px,1.4vw,23px);margin:0 0 6px}
