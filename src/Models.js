@@ -1,3 +1,4 @@
+import {addVinyl} from './Vinyl.js'
 import {buildTape} from './Cassette.js'
 import * as THREE from 'three'
 import {catalog,cover,material} from './collection.js'
@@ -145,21 +146,7 @@ export class Workshop {
     if(detail){
       for(const s of [-1,1])this.box(g,board,0,0,s*1.27,315,315,.46)
       for(const s of [-1,1])this.box(g,board,0,157*s,0,315,1,2.2)
-      const disc=this.group(g)
-      this.wheel(disc,this.paint(0x0a0908,.2),0,0,0,151.8,1.55,128)
-      this.ring(disc,this.print('vinyl'),0,0,.8,152,.021,160)
-      this.ring(disc,this.print(a.id),0,0,.87,50,.072,96)
-      this.ring(disc,this.paint(0x2c1912),0,0,.95,4,0)
-      this.ring(disc,this.paint(0xeee2cc,.3,.4),0,0,.98,44,.99)
-      // A grazing highlight rotates independently of the printed centre.
-      const glint=this.get('grooves',()=>new THREE.ShaderMaterial({
-        transparent:true,depthWrite:false,
-        vertexShader:'varying vec2 p; void main(){p=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-        fragmentShader:'varying vec2 p; void main(){float glow=pow(abs(dot(normalize(p),vec2(.56,.82849))),28.);gl_FragColor=vec4(.91,.84,.73,.16*glow);}'
-      }))
-      g.userData.sheen=this.ring(disc,glint,0,0,.859,151,.34,160)
-      g.userData.edgeShadow=this.plane(g,this.print('haze',true,.68),136,0,1.01,43,295)
-      g.userData.disc=disc
+      addVinyl(this,g,a)
     }else{
       // Only the paper edges need a core. Each printed face owns its surface.
       for(const side of [-1,1]){

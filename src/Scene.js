@@ -1,3 +1,4 @@
+import {poseVinyl,vinylShadow} from './Vinyl.js'
 import * as THREE from 'three'
 import {frame,rack,desk,units,modules,shelfY,speakerContact,revision} from './Dimensions.js'
 import {environment,release} from './Environment.js'
@@ -97,7 +98,7 @@ export function hit(slot,j,cells=[]){
   right=next&&!next.item.face?middle(next):Math.max(right+4,back)
   return {left:50+left*100/W,width:(right-left)*100/W,top:100*(mid-height/2)/H,height:100*height/H}
 }
-export function spring(s,target,dt,k=228,b=24){
+export function spring(s,target,dt,k=228,b=24,epsilon=.022){
   // Substeps bound the integrator even after a long pause in a hidden tab.
   let t=Math.min(dt,.055)
   while(t>0){
@@ -106,20 +107,15 @@ export function spring(s,target,dt,k=228,b=24){
     s.x+=s.v*h
     t-=h
   }
-  if(Math.abs(target-s.x)<.022&&Math.abs(s.v)<.09){s.x=target;s.v=0}
+  if(Math.abs(target-s.x)<epsilon&&Math.abs(s.v)<Math.min(.09,epsilon*5)){s.x=target;s.v=0}
   return s.x
 }
 const axis=x=>({x,v:0})
 const mix=(a,b,t)=>a+(b-a)*t
 const smooth=t=>t*t*(3-2*t)
 
-export function pose(model,item,t,tilt=0,vertical=0){
-  if(model.userData.disc){
-    model.userData.disc.position.x=t*164
-    model.userData.sheen.rotation.z=tilt*.39+vertical*.22
-    model.userData.edgeShadow.position.x=136+21*t
-    model.userData.edgeShadow.visible=t>.1
-  }
+export function pose(model,item,t,tilt=0,vertical=0,turn=tilt){
+  if(model.userData.disc)poseVinyl(model.userData.disc,t,tilt,vertical,turn)
   if(model.userData.lid)model.userData.lid.rotation.y=-t*2.75
   model.rotation.y=-.11+tilt*.28
   model.rotation.x=.055+vertical*.3
@@ -383,10 +379,10 @@ export class RoomView{
     if(item){
       const spine=kind==='drag'&&item.format==='LP'&&!item.face
       const g=this.models.media({...item,face:!spine},kind==='view'||item.format==='Кассета')
-      const cast=this.models.plane(this.overlay,this.models.print('haze',true,.92),0,0,-500,1,1)
+      const cast=g.userData.disc?vinylShadow(this.models,g):this.models.plane(this.overlay,this.models.print('haze',true,.92),0,0,-500,1,1)
       cast.renderOrder=-2
       this.overlay.add(g)
-      this.fore={item,kind,g,cast,spine,x:axis(at.x),y:axis(at.y),target:at,t:0,tilt:axis(0),up:axis(0)}
+      this.fore={item,kind,g,cast,spine,x:axis(at.x),y:axis(at.y),target:at,t:0,tilt:axis(0),up:axis(0),turn:axis(0)}
     }
     this.wake()
   }
@@ -487,33 +483,39 @@ export class RoomView{
     if(f){
       const view=f.kind==='view', [w,h]=sizes[f.item.format]
       const dt2=this.reduce?1:dt
-      f.t=Math.min(1,f.t+dt2/.68)
-      const t=smooth(clamp(f.t*1.45,0,1))
+      const vinyl=!!f.g.userData.disc
+      f.t=Math.min(1,f.t+dt2/(vinyl ? .86 : .68))
+      const t=smooth(clamp(f.t*(vinyl?1.84:1.45),0,1))
       const mobile=matchMedia('(max-width:760px),(max-aspect-ratio:1/1)').matches&&!matchMedia('(max-height:500px) and (orientation:landscape)').matches
       const tx=view?(mobile?0:-W*.215):f.target.x,ty=view?0:f.target.y
       const x=this.reduce?tx:spring(f.x,tx,dt,view?158:330,view?22:30)
       const y=this.reduce?ty:spring(f.y,ty,dt,view?158:330,view?22:30)
-      const tilt=this.reduce?0:spring(f.tilt,view?clamp(f.target.x/900,-.85,.85):clamp(-f.x.v/3800,-.38,.38),dt)
-      const up=this.reduce?0:spring(f.up,view?clamp(-f.target.y/800,-.6,.6):clamp(f.y.v/4000,-.25,.25),dt)
+      const tilt=this.reduce?0:spring(f.tilt,view?clamp(f.target.x/900,-.85,.85):clamp(-f.x.v/3800,-.38,.38),dt,228,24,vinyl ? .001 : .022)
+      const up=this.reduce?0:spring(f.up,view?clamp(-f.target.y/800,-.6,.6):clamp(f.y.v/4000,-.25,.25),dt,228,24,vinyl ? .001 : .022)
       const lp=f.item.format==='LP',cd=f.item.format==='CD'
       const scale=view?Math.min((mobile?892:805)/h,(mobile?1940:1250)/w/(lp?1.58:cd?2:1.1)):
         f.spine?1.1:Math.min(348/w,305/h)
-      const open=view?smooth(clamp((f.t-.28)/.72,0,1)):0
+      const delay=vinyl ? .21 : .28
+      const open=view?smooth(clamp((f.t-delay)/(1-delay),0,1)):0
       f.g.scale.setScalar(scale*(.38+t*.62))
       f.g.position.set(x+(lp?-82:cd?55:0)*scale*open,y,0)
-      pose(f.g,f.item,open,tilt,up)
+      // Roll settles slightly after the hand tilts the sleeve.
+      const turn=vinyl&&!this.reduce?spring(f.turn,-tilt+.26*up,dt,127,18,.001):0
+      pose(f.g,f.item,open,tilt,up,turn)
       if(f.spine){
         f.g.rotation.set(0,-Math.PI/2+.094+tilt*.055,.054+tilt*.07,'ZXY')
       }else if(!view)f.g.rotation.z+=tilt*.27
-      const spread=f.g.scale.x
-      const width=f.spine?42:w*(view&&lp?1.66:view&&cd?2.1:1.16)
-      f.cast.scale.set(spread*width*1.24,spread*h*1.36,1)
-      f.cast.position.set(x+11,y-19,-500)
-      f.cast.rotation.z=f.g.rotation.z
-      if(!view)this.models.fade(f.cast,'haze',.48-.36*t)
+      if(!vinyl){
+        const spread=f.g.scale.x
+        const width=f.spine?42:w*(view&&cd?2.1:1.16)
+        f.cast.scale.set(spread*width*1.24,spread*h*1.36,1)
+        f.cast.position.set(x+11,y-19,-500)
+        f.cast.rotation.z=f.g.rotation.z
+        if(!view)this.models.fade(f.cast,'haze',.48-.36*t)
+      }
       r.clearDepth()
       r.render(this.overlay,this.ortho)
-      if(f.t<1||(!this.reduce&&[f.x,f.y,f.tilt,f.up].some(a=>a.v!==0)))moving=true
+      if(f.t<1||(!this.reduce&&[f.x,f.y,f.tilt,f.up,f.turn].some(a=>a.v!==0)))moving=true
     }
     if(moving)this.wake()
   }

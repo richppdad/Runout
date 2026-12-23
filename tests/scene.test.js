@@ -310,3 +310,43 @@ test('drag across cabinets detaches the old footprint and waits for touchdown',(
   v.models.dispose()
   assert.equal(disposed,1)
 })
+
+test('LP inspection keeps one moving silhouette and settles after a cursor sweep',t=>{
+  const v=shadowView(),lp=fresh(albums[1],'LP')
+  v.overlay=new THREE.Scene()
+  v.renderer.clearDepth=()=>{}
+  const original=globalThis.matchMedia
+  globalThis.matchMedia=()=>({matches:false})
+  t.after(()=>{v.models.dispose();if(original)globalThis.matchMedia=original;else delete globalThis.matchMedia})
+  v.show(lp,'view')
+  const {g,cast,turn}=v.fore,{disc}=g.userData
+  assert.equal(cast.parent,g)
+  const ray=x=>new THREE.Raycaster(new THREE.Vector3(x,0,5),new THREE.Vector3(0,0,-1)).intersectObject(disc)
+  assert.equal(ray(0).length,0)
+  assert.ok(ray(60)[0].point.z>0)
+  for(let time=0;time<=1200;time+=16){
+    v.draw(time)
+    cast.onBeforeRender()
+    disc.onBeforeRender()
+    assert.equal(cast.material.uniforms.extension.value,disc.position.x)
+    assert.equal(disc.material.uniforms.pose.value.x,disc.position.x)
+  }
+  assert.equal(disc.position.x,169)
+  v.point(530,180)
+  v.draw(1216)
+  const first=disc.rotation.z
+  for(let time=1232;time<3200;time+=16)v.draw(time)
+  assert.ok(Math.abs(disc.rotation.z)>Math.abs(first)+.1)
+  assert.equal(turn.v,0)
+  v.show(null)
+  assert.equal(v.overlay.children.length,0)
+  v.reduce=true
+  v.show(lp,'view')
+  v.point(500,300)
+  v.draw(3200)
+  assert.equal(v.fore.g.userData.disc.position.x,169)
+  assert.ok(Math.abs(v.fore.g.userData.disc.rotation.z)<1e-8)
+  assert.equal(v.fore.g.userData.disc.geometry,disc.geometry)
+  v.show(lp,'drag')
+  assert.equal(v.fore.g.userData.disc,undefined)
+})
